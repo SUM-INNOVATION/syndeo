@@ -1,0 +1,27 @@
+[package]
+name = "syndeo-runtime-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust client for the Syndeo browser runtime API v1"
+
+[dependencies]
+syndeo-runtime-core.workspace = true
+tokio.workspace = true
+futures.workspace = true
+bytes.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+hyper-rustls.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+rustls-platform-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
+# The operating system's random source, directly (not `rand`, whose ChaCha
+# backend brings `zerocopy`).
+getrandom = "0.3"

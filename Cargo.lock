@@ -11368,6 +11368,29 @@ name = "syndeo-reach"
 version = "0.3.0"
 
 [[package]]
+name = "syndeo-runtime-client"
+version = "0.3.0"
+dependencies = [
+ "bytes",
+ "futures",
+ "getrandom 0.3.4",
+ "http 1.5.0",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "syndeo-runtime-core",
+ "thiserror 2.0.20",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "syndeo-runtime-core"
 version = "0.3.0"
 dependencies = [
