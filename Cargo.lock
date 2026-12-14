@@ -11368,6 +11368,17 @@ name = "syndeo-reach"
 version = "0.3.0"
 
 [[package]]
+name = "syndeo-runtime-core"
+version = "0.3.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "syndeo-servo"
 version = "0.3.0"
 dependencies = [
