@@ -92,29 +92,41 @@ macro_rules! prefixed_id {
 
 prefixed_id!(
     /// A browser session, owned by one tenant.
-    SessionId, "ses_", "session id"
+    SessionId,
+    "ses_",
+    "session id"
 );
 prefixed_id!(
     /// A tab within a session.
-    TabId, "tab_", "tab id"
+    TabId,
+    "tab_",
+    "tab id"
 );
 prefixed_id!(
     /// A tenant: the owner of sessions. Derived from credentials, never from a
     /// request body.
-    TenantId, "ten_", "tenant id"
+    TenantId,
+    "ten_",
+    "tenant id"
 );
 prefixed_id!(
     /// An authorized remote application (the holder of an application
     /// credential).
-    ApplicationId, "app_", "application id"
+    ApplicationId,
+    "app_",
+    "application id"
 );
 prefixed_id!(
     /// An actor acting through an application: an agent or a human.
-    ActorId, "act_", "actor id"
+    ActorId,
+    "act_",
+    "actor id"
 );
 prefixed_id!(
     /// A media stream subscription.
-    StreamId, "str_", "stream id"
+    StreamId,
+    "str_",
+    "stream id"
 );
 
 /// The control epoch: a fencing token. It increases on every control
