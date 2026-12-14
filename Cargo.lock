@@ -11294,6 +11294,7 @@ dependencies = [
  "syndeo-cache",
  "syndeo-ipc",
  "syndeo-peer",
+ "syndeo-reach",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
@@ -11360,6 +11361,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "syndeo-reach"
+version = "0.3.0"
 
 [[package]]
 name = "syndeo-servo"

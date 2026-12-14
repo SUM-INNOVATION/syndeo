@@ -1,0 +1,8 @@
+[package]
+name = "syndeo-reach"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Whether an IP address is on the public internet: the classifier syndeo-net and the browser runtime share"
+
+[dependencies]

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 syndeo-ipc.workspace = true
+syndeo-reach.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tracing-subscriber.workspace = true
