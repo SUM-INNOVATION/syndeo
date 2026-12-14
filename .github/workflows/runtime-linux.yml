@@ -1,0 +1,73 @@
+# The browser runtime on Linux, beyond what ci.yml covers: its unit and
+# contract tests on ARM64 (ci.yml runs them on x86-64 and macOS), and a
+# reproducibility check of the server binary.
+#
+# No browser is installed or run here. The contract tests use the
+# deterministic mock engine, which is not a browser; the real-browser
+# requirements (tests/browser.rs, tests/bench.rs) stay ignored, because no
+# browser backend is permitted yet (docs/runtime/adr/0005).
+#
+# No secrets and no environment: this runs on pull requests.
+name: runtime-linux
+
+# Both triggers watch the same paths (keep the two lists identical): the runtime's crates, what they
+# build from (the workspace manifest and lock file), this workflow and its
+# scripts.
+on:
+  pull_request:
+    paths:
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-linux.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  push:
+    branches: [main]
+    paths:
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-linux.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 3
+  RUST_BACKTRACE: 1
+
+jobs:
+  contract:
+    name: contract tests (linux-aarch64, mock engine)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --all-targets --locked -- -D warnings
+      - run: cargo test -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --locked
+
+  reproducible:
+    name: reproducible build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ci/runtime/reproducible-build.sh "$RUNNER_TEMP/repro"
