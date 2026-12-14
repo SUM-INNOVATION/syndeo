@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/syndeo-cache", "crates/syndeo-net", "crates/syndeo-proxy", "crates/syndeo-ipc", "crates/syndeo-keystore", "crates/syndeo-dom", "crates/syndeo-agent", "crates/syndeo-shell", "crates/syndeo-peer", "crates/syndeo-ui", "crates/syndeo-servo", "crates/syndeo-webkit", "crates/syndeo-app", "crates/syndeo-runtime-core", "crates/syndeo-runtime-client", "crates/syndeo-reach"]
+members = ["crates/syndeo-cache", "crates/syndeo-net", "crates/syndeo-proxy", "crates/syndeo-ipc", "crates/syndeo-keystore", "crates/syndeo-dom", "crates/syndeo-agent", "crates/syndeo-shell", "crates/syndeo-peer", "crates/syndeo-ui", "crates/syndeo-servo", "crates/syndeo-webkit", "crates/syndeo-app", "crates/syndeo-runtime-core", "crates/syndeo-runtime", "crates/syndeo-runtime-client", "crates/syndeo-reach"]
 
 [workspace.package]
 version = "0.3.0"
