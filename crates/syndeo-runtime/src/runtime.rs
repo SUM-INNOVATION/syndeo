@@ -9,6 +9,7 @@ use crate::audit::{Audit, Entry, Target};
 use crate::auth::{Auth, Principal};
 use crate::egress::{Egress, EgressPolicy, OriginPattern};
 use crate::engine::{Engine, Frame, Page, StartSpec};
+use crate::netns::SessionNet;
 use crate::util;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,6 +48,10 @@ pub struct Config {
     pub default_tenant_sessions: usize,
     /// Connections one session's egress proxy holds open at once.
     pub egress_connections: usize,
+    /// Set: each session's browser gets its own network namespace, made by
+    /// this program run as `session-net` (`netns.rs`). Unset: the proxy
+    /// listens on the host's loopback.
+    pub network_helper: Option<PathBuf>,
 }
 
 impl Config {
@@ -62,6 +67,7 @@ impl Config {
             tenant_sessions: HashMap::new(),
             default_tenant_sessions: 16,
             egress_connections: 64,
+            network_helper: None,
         }
     }
 
@@ -1166,6 +1172,26 @@ impl Runtime {
         Ok(session.info(&self.engine.info()))
     }
 
+    /// The session's egress proxy: in a network namespace of its own when
+    /// the runtime is configured for that.
+    async fn start_egress(&self, s: &Arc<Session>) -> std::io::Result<Egress> {
+        let Some(helper) = self.cfg.network_helper.clone() else {
+            return Egress::start(s.policy.clone(), self.cfg.egress_connections).await;
+        };
+        let mut net = tokio::task::spawn_blocking(move || SessionNet::create(&helper))
+            .await
+            .map_err(std::io::Error::other)??;
+        let listener = net
+            .take_listener()
+            .ok_or_else(|| std::io::Error::other("the namespace has no proxy socket"))?;
+        Egress::serve(
+            listener,
+            s.policy.clone(),
+            self.cfg.egress_connections,
+            Some(Arc::new(net)),
+        )
+    }
+
     /// Start the session's browser behind its own egress proxy.
     async fn open_browser(self: &Arc<Self>, s: &Arc<Session>) -> Result<(), ApiError> {
         let _l = s.lifecycle_lock.lock().await;
@@ -1176,7 +1202,7 @@ impl Runtime {
             let mut inner = s.inner.lock().unwrap();
             inner.lifecycle = Lifecycle::Starting;
         }
-        let egress = match Egress::start(s.policy.clone(), self.cfg.egress_connections).await {
+        let egress = match self.start_egress(s).await {
             Ok(e) => Arc::new(e),
             Err(e) => {
                 s.inner.lock().unwrap().lifecycle = Lifecycle::Closed;
@@ -1196,6 +1222,7 @@ impl Runtime {
                 viewport: s.viewport,
                 locale: s.locale.clone(),
                 proxy: egress.addr,
+                network: egress.network.clone(),
             })
             .await;
         let page = match started {

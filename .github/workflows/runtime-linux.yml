@@ -77,6 +77,23 @@ jobs:
           exit $found
       - run: cargo clippy -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --all-targets --locked -- -D warnings
       - run: cargo clippy -p syndeo-runtime --features fault-injection --all-targets --locked -- -D warnings
+      # Ubuntu 24.04 lets a program make unprivileged user namespaces only if
+      # its AppArmor profile allows it, as a deployment's profile would
+      # (docs/runtime/deployment.md). A network namespace per session needs
+      # one; the system-wide setting is left as it is.
+      - name: an AppArmor profile that lets the built runtime make user namespaces
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ] && [ "$(cat "$f")" = 1 ]; then
+            sudo tee /etc/apparmor.d/syndeo-runtime-ci >/dev/null <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile syndeo-runtime-ci $PWD/target/debug/{syndeo-runtime,deps/netns-*} flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -r /etc/apparmor.d/syndeo-runtime-ci
+          fi
       - run: cargo test -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --locked
       # Storage faults at each stage of a durable write; only a test build
       # has the hooks.

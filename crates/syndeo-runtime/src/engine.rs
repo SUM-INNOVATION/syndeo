@@ -28,6 +28,10 @@ pub struct StartSpec {
     pub viewport: Viewport,
     pub locale: Option<String>,
     pub proxy: SocketAddr,
+    /// The session's network namespace, when the runtime makes one. The
+    /// engine starts its processes inside it (`SessionNet::enter`); its
+    /// proxy is then the only address they can reach.
+    pub network: Option<Arc<crate::netns::SessionNet>>,
 }
 
 /// The page state without the control part, which the session adds.

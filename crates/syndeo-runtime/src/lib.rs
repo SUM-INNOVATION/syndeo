@@ -11,6 +11,7 @@ pub mod auth;
 pub mod egress;
 pub mod engine;
 pub mod mock;
+pub mod netns;
 pub mod procs;
 pub mod runtime;
 pub mod server;

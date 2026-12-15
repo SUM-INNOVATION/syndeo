@@ -16,6 +16,17 @@ struct Cli {
     command: Cmd,
 }
 
+/// How each session's browser is kept to its egress proxy.
+#[derive(Clone, Copy, ValueEnum, PartialEq, Debug)]
+enum NetworkIsolation {
+    /// The proxy listens on the host's loopback, and the engine is trusted
+    /// to use it. Enough for the mock, which opens no connections.
+    None,
+    /// Each session gets its own network namespace, whose only way out is
+    /// its proxy (Linux, with unprivileged user namespaces allowed).
+    Namespace,
+}
+
 /// The engines this build can serve. There is no real browser backend yet
 /// (ADR 0005), so the choice is explicit: nothing defaults to the mock.
 #[derive(Clone, Copy, ValueEnum, PartialEq)]
@@ -82,6 +93,9 @@ enum Cmd {
         /// most 256].
         #[arg(long)]
         egress_connections: Option<usize>,
+        /// How each session's browser is kept to its egress proxy.
+        #[arg(long, value_enum, default_value_t = NetworkIsolation::None)]
+        network_isolation: NetworkIsolation,
         /// Write the bound address here once listening.
         #[arg(long)]
         ready_file: Option<PathBuf>,
@@ -109,8 +123,21 @@ enum Cmd {
     },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // The namespace helper must start with one thread: a process with more
+    // is refused a new user namespace. So it runs before tokio starts.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(syndeo_runtime::netns::HELPER_ARG))
+    {
+        return syndeo_runtime::netns::helper_main().map_err(Into::into);
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run())
+}
+
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("SYNDEO_LOG")
@@ -161,6 +188,7 @@ async fn main() -> anyhow::Result<()> {
             credential_rate,
             credential_burst,
             egress_connections,
+            network_isolation,
             ready_file,
         } => {
             match syndeo_runtime::util::raise_open_file_limit() {
@@ -241,6 +269,15 @@ async fn main() -> anyhow::Result<()> {
             };
             let file = AppFile::load(&apps)?;
             let mut cfg = Config::new(state_dir);
+            if network_isolation == NetworkIsolation::Namespace {
+                let helper = std::env::current_exe()?;
+                // Fail at start, not at the first session, where namespaces
+                // are not allowed.
+                syndeo_runtime::netns::SessionNet::create(&helper)
+                    .map_err(|e| anyhow::anyhow!("--network-isolation namespace: {e}"))?;
+                cfg.network_helper = Some(helper);
+            }
+            tracing::info!(?network_isolation, "network isolation");
             cfg.private_exceptions = allow_private;
             cfg.max_sessions = max_sessions;
             cfg.egress_connections = egress_connections;

@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::netns::SessionNet;
+
 /// An origin pattern: `https://example.com`, `https://*.example.com`,
 /// `http://127.0.0.1:8080`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +149,8 @@ impl EgressPolicy {
 /// A running proxy for one session.
 pub struct Egress {
     pub addr: SocketAddr,
+    /// The session's network namespace, if the proxy listens inside one.
+    pub network: Option<Arc<SessionNet>>,
     refusals: Arc<Mutex<VecDeque<Refusal>>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -168,7 +172,20 @@ impl Egress {
     /// as a refusal. Each connection holds at most one connection to the
     /// network at a time, so this bounds those too.
     pub async fn start(policy: EgressPolicy, max_connections: usize) -> std::io::Result<Egress> {
-        let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).await?;
+        let listener = std::net::TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0))?;
+        Self::serve(listener, policy, max_connections, None)
+    }
+
+    /// Serve on `listener`. Inside a session's network namespace, `network`
+    /// is that namespace, kept for as long as the proxy is.
+    pub fn serve(
+        listener: std::net::TcpListener,
+        policy: EgressPolicy,
+        max_connections: usize,
+        network: Option<Arc<SessionNet>>,
+    ) -> std::io::Result<Egress> {
+        listener.set_nonblocking(true)?;
+        let listener = TcpListener::from_std(listener)?;
         let addr = listener.local_addr()?;
         let refusals = Arc::new(Mutex::new(VecDeque::new()));
         let state = Arc::new(State {
@@ -204,6 +221,7 @@ impl Egress {
         });
         Ok(Egress {
             addr,
+            network,
             refusals,
             task,
         })
