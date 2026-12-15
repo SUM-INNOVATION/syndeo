@@ -47,6 +47,12 @@ enum Cmd {
         allow_private: Vec<SocketAddr>,
         #[arg(long, default_value_t = 16)]
         max_sessions: usize,
+        /// Connections open at once [default: half the open-file limit].
+        #[arg(long)]
+        max_connections: Option<usize>,
+        /// Seconds a connection has to send a request's headers.
+        #[arg(long, default_value_t = 30.0)]
+        header_timeout_s: f64,
         /// Write the bound address here once listening.
         #[arg(long)]
         ready_file: Option<PathBuf>,
@@ -97,8 +103,24 @@ async fn main() -> anyhow::Result<()> {
             tls_key,
             allow_private,
             max_sessions,
+            max_connections,
+            header_timeout_s,
             ready_file,
         } => {
+            let mut limits = syndeo_runtime::server::Limits::derived();
+            if let Some(n) = max_connections {
+                anyhow::ensure!(n > 0, "--max-connections must be at least 1");
+                limits.max_connections = n;
+            }
+            limits.header_timeout = std::time::Duration::try_from_secs_f64(header_timeout_s)
+                .ok()
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| anyhow::anyhow!("--header-timeout-s must be a positive number"))?;
+            tracing::info!(
+                max_connections = limits.max_connections,
+                header_timeout_s = limits.header_timeout.as_secs_f64(),
+                "connection limits"
+            );
             if tls_cert.is_none() && !listen.ip().is_loopback() {
                 anyhow::bail!("without TLS the runtime listens on loopback only");
             }
@@ -143,7 +165,7 @@ async fn main() -> anyhow::Result<()> {
                     _ = term.recv() => {}
                 }
             };
-            syndeo_runtime::server::serve(rt.clone(), listener, tls, shutdown).await;
+            syndeo_runtime::server::serve(rt.clone(), listener, tls, limits, shutdown).await;
             rt.shutdown().await;
             Ok(())
         }

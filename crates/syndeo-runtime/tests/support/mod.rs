@@ -32,6 +32,8 @@ pub struct Server {
     tokens: (String, String),
     /// Extra environment for the runtime process.
     env: Vec<(String, String)>,
+    /// Extra arguments to `serve`.
+    args: Vec<String>,
 }
 
 const APP_SCOPES: &[&str] = &[
@@ -76,6 +78,18 @@ impl Server {
         allow_private: Vec<SocketAddr>,
         env: Vec<(String, String)>,
     ) -> Server {
+        Self::start_with(engine, allow_private, env, Vec::new())
+    }
+
+    /// Start the runtime with extra environment variables and extra
+    /// arguments to `serve`.
+    #[allow(dead_code)]
+    pub fn start_with(
+        engine: &str,
+        allow_private: Vec<SocketAddr>,
+        env: Vec<(String, String)>,
+        args: Vec<String>,
+    ) -> Server {
         let dir = tempfile::tempdir().unwrap();
         let apps = dir.path().join("apps.json");
         let ta = provision(&apps, "app_alpha", "ten_alpha");
@@ -99,6 +113,7 @@ impl Server {
             allow_private,
             tokens: (ta, tb),
             env,
+            args,
         };
         s.spawn();
         s
@@ -128,6 +143,7 @@ impl Server {
         for (k, v) in &self.env {
             cmd.env(k, v);
         }
+        cmd.args(&self.args);
         self.child = Some(cmd.spawn().expect("serve"));
         let start = Instant::now();
         let addr = loop {

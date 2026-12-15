@@ -363,3 +363,34 @@ The two restored records are unchanged, and every check runs with
   defaults Skia on, and with Cairo set off Skia is the only 2D backend.
 - **Option 1, no Linux browser for now, stands.**
 
+### Limits on the API's own resources
+- **The session limit could be exceeded.** It was checked under a read lock
+  and the session inserted later, so creations racing on different threads
+  could both pass the check.
+  - Measured first, with a new contract test (24 racing creations, limit
+    2): **3 sessions were created in each of 3 runs.**
+  - Now a count of creations in flight is locked while the check counts
+    and reserves a place. The place is given back on insertion or failure,
+    and the count is always locked before the session map. The test passes
+    in 5 rounds × 3 runs.
+- **Connections.** The API server had no cap on open connections, and no
+  time limit for a request head. hyper's 30-second default needs a timer,
+  and none was set. A failed `accept` looped at once.
+  - Now there is a connection cap (`--max-connections`, default half the
+    open-file limit), and the excess is closed before TLS.
+  - A request head must arrive within `--header-timeout-s` (30 s by
+    default).
+  - A failed accept pauses for a second, as axum 0.8's server and hyper
+    0.14's listener do.
+- **Mutation checks** in a disposable copy:
+  - Removing the connection cap fails its test.
+  - Removing the timer fails its test.
+  - Not counting creations in flight fails the race test. That is the
+    original bug.
+  - Releasing the count between checking and reserving **survives**. It
+    leaves a window too narrow for the test to hit; the original, wider
+    window was hit every time.
+- **Not done yet:**
+  - per-tenant session quotas and per-credential rate limits;
+  - a time limit on a slow request body;
+  - connection limits in each session's egress proxy.

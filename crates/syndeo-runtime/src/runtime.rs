@@ -322,8 +322,37 @@ pub struct Runtime {
     pub auth: Arc<Auth>,
     pub audit: Audit,
     sessions: RwLock<HashMap<SessionId, Arc<Session>>>,
+    /// Sessions being created and not yet in `sessions`, counted against
+    /// the session limit. Always locked before `sessions`, never after.
+    creating: Mutex<usize>,
     /// Keys for operations without a session (create_session).
     idempotency: Mutex<Store>,
+}
+
+/// A place under the session limit, held while a session is created. It is
+/// given back when the session is inserted, or when the creation fails.
+struct Reservation<'a> {
+    rt: &'a Runtime,
+    held: bool,
+}
+
+impl Reservation<'_> {
+    /// Insert the session and give the place back while holding the count,
+    /// so no check sees the session counted twice or not at all.
+    fn insert(mut self, id: SessionId, session: Arc<Session>) {
+        let mut creating = self.rt.creating.lock().unwrap();
+        self.rt.sessions.write().unwrap().insert(id, session);
+        *creating -= 1;
+        self.held = false;
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            *self.rt.creating.lock().unwrap() -= 1;
+        }
+    }
 }
 
 /// The result of one operation: HTTP status and JSON body, plus the session's
@@ -454,6 +483,7 @@ impl Runtime {
             auth,
             audit,
             sessions: RwLock::new(HashMap::new()),
+            creating: Mutex::new(0),
             idempotency: Mutex::new(Store::new(10_000)),
         });
         rt.load_keys()?;
@@ -1000,19 +1030,29 @@ impl Runtime {
         {
             return Err(ApiError::unsupported("persistent_profiles"));
         }
-        {
-            let sessions = self.sessions.read().unwrap();
-            let live = sessions
+        // Counted and reserved while holding the count of creations: two
+        // creations that race cannot both take the last place.
+        let reservation = {
+            let mut creating = self.creating.lock().unwrap();
+            let live = self
+                .sessions
+                .read()
+                .unwrap()
                 .values()
                 .filter(|s| s.inner.lock().unwrap().lifecycle != Lifecycle::Deleted)
                 .count();
-            if live >= self.cfg.max_sessions {
+            if live + *creating >= self.cfg.max_sessions {
                 return Err(ApiError::new(
                     ErrorCode::ResourceExhausted,
                     "the runtime is at its session limit",
                 ));
             }
-        }
+            *creating += 1;
+            Reservation {
+                rt: self,
+                held: true,
+            }
+        };
         let id = SessionId::from_body(&util::random_id_body());
         let dir = self.cfg.state_dir.join("sessions").join(id.as_str());
         if let Err(e) = create_private_dir(&dir).and_then(|()| util::sync_dir(&dir)) {
@@ -1056,10 +1096,7 @@ impl Runtime {
             let _ = util::sync_dir(&dir);
             return Err(not_durable());
         }
-        self.sessions
-            .write()
-            .unwrap()
-            .insert(id.clone(), session.clone());
+        reservation.insert(id.clone(), session.clone());
         if req.open {
             if let Err(e) = self.open_browser(&session).await {
                 self.audit(

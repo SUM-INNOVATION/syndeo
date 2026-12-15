@@ -56,6 +56,14 @@ syndeo-runtime serve \
   private socket address. Use it only for a service the tenant is entitled
   to. Every other private, loopback, link-local, CGNAT and metadata address
   is refused.
+- `--max-connections N` caps the API's open connections. Past it, a new
+  connection is closed before TLS. The default is half the process's
+  open-file limit, so that connections cannot take every descriptor the
+  runtime needs for its state and engines. It has not been measured under
+  load.
+- `--header-timeout-s S` (default 30, hyper's own default) closes a
+  connection that has not sent a whole request head in that time,
+  including one idle between requests.
 - `SIGTERM` stops all engines and exits.
 - On the next start, every session comes back `closed`, with control
   `paused`. Nothing resumes by itself. Actor tokens must be issued again.

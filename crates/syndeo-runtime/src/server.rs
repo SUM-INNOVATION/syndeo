@@ -7,7 +7,7 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -21,6 +21,42 @@ use tokio::net::TcpListener;
 type Body = BoxBody<Bytes, Infallible>;
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
+
+/// How many connections may be open at once, and how long one has to send
+/// a request's headers.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Connections beyond this are closed as they arrive, before TLS.
+    pub max_connections: usize,
+    /// A connection that has not sent a whole request head in this time,
+    /// including one idle between requests, is closed.
+    pub header_timeout: Duration,
+}
+
+impl Limits {
+    /// The defaults, derived rather than chosen:
+    /// - connections: half the process's open-file limit, so connections
+    ///   alone cannot take the descriptors that state files, the audit log,
+    ///   egress proxies and engines need. Not yet measured under load.
+    /// - header timeout: hyper's own default, 30 seconds, which applies only
+    ///   when a timer is set, and none was before.
+    pub fn derived() -> Limits {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes only the struct it is given.
+        let files = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
+            usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX)
+        } else {
+            256
+        };
+        Limits {
+            max_connections: (files / 2).max(1),
+            header_timeout: Duration::from_secs(30),
+        }
+    }
+}
 
 fn json_response(status: u16, body: &Value, epoch: Option<u64>) -> Response<Body> {
     let mut r = Response::new(Full::new(Bytes::from(serde_json::to_vec(body).unwrap())).boxed());
@@ -186,19 +222,42 @@ pub async fn serve(
     rt: Arc<Runtime>,
     listener: TcpListener,
     tls: Option<tokio_rustls::TlsAcceptor>,
+    limits: Limits,
     shutdown: impl std::future::Future<Output = ()>,
 ) {
     tokio::pin!(shutdown);
+    let open = Arc::new(tokio::sync::Semaphore::new(limits.max_connections));
     loop {
-        let (stream, peer): (tokio::net::TcpStream, SocketAddr) = tokio::select! {
-            r = listener.accept() => match r { Ok(x) => x, Err(_) => continue },
+        let accepted = tokio::select! {
+            r = listener.accept() => r,
             _ = &mut shutdown => return,
+        };
+        let (stream, peer): (tokio::net::TcpStream, SocketAddr) = match accepted {
+            Ok(x) => x,
+            Err(e) => {
+                // Out of descriptors, most likely. Retrying at once would spin;
+                // a second's pause is what axum 0.8's server and hyper 0.14's listener take.
+                tracing::warn!(error = %e, "accepting a connection failed");
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => continue,
+                    _ = &mut shutdown => return,
+                }
+            }
+        };
+        let Ok(permit) = open.clone().try_acquire_owned() else {
+            tracing::debug!(%peer, limit = limits.max_connections, "connection refused: at the connection limit");
+            drop(stream);
+            continue;
         };
         let rt = rt.clone();
         let tls = tls.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let service = service_fn(move |req| handle(rt.clone(), req));
-            let builder = hyper::server::conn::http1::Builder::new();
+            let mut builder = hyper::server::conn::http1::Builder::new();
+            builder
+                .timer(TokioTimer::new())
+                .header_read_timeout(limits.header_timeout);
             match tls {
                 Some(acceptor) => {
                     match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream))
