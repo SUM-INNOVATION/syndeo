@@ -87,6 +87,17 @@ syndeo-runtime serve \
   shared among `--max-sessions`, at most 256. Below 32 the runtime warns at
   start: raise the service's open-file limit (`LimitNOFILE`) or lower
   `--max-sessions`. The cap is provisional, not yet measured against pages.
+- `--network-isolation namespace` (Linux) gives each session a user
+  namespace and a network namespace of its own.
+  - Its only device is loopback, and its only listener is the session's
+    egress proxy, which connects out from the runtime's namespace.
+  - An engine starts its processes inside (`SessionNet::enter`), as the
+    runtime's own user, not root.
+  - The runtime makes one at start and refuses to start if it cannot.
+  - It needs unprivileged user namespaces. On Ubuntu 23.10 and later that
+    takes an AppArmor profile granting them to the runtime (below).
+  - The default, `none`, is only for the mock, which opens no connections.
+    A browser engine must not run without namespaces.
 - At start, the soft open-file limit is raised to the hard limit, as Go
   programs do (on macOS, to `kern.maxfilesperproc`). The limit the process
   started with is kept for browsers it will start.
@@ -117,7 +128,25 @@ LimitNOFILE=65536
 ```
 
 Whether `NoNewPrivileges` and the other hardening settings suit a real
-engine's sandbox is decided per backend.
+engine's sandbox is decided per backend. If the unit sets
+`RestrictNamespaces=`, it must allow `user net` for
+`--network-isolation namespace`.
+
+### An AppArmor profile for the namespaces (Ubuntu 23.10 and later)
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+profile syndeo-runtime /usr/local/bin/syndeo-runtime flags=(unconfined) {
+  userns,
+}
+```
+
+Load it with `apparmor_parser -r`. It grants user namespaces to this one
+program; the system-wide restriction stays as it is. Processes that only
+join a namespace, as an engine's do, need no profile. CI loads the same
+profile for the runtime binary it builds before the namespace tests. The
+profile as written here has not been run as a deployment.
 
 ## 4. Operate
 
@@ -141,4 +170,4 @@ engine's sandbox is decided per backend.
   re-encryption. Disable response buffering for
   `/v1/sessions/*/streams/*/events`, which are Server-Sent Events.
 - Keep the runtime host free of reachable unprotected private services
-  until per-session network namespaces exist (R-03).
+  unless sessions run with `--network-isolation namespace` (R-03).

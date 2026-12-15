@@ -99,10 +99,15 @@ namespaces, which Ubuntu 23.10 and later restrict through AppArmor (ADR
 Web content in a sandboxed process has no direct sockets. The engine's
 other processes, though, could open sockets that ignore the proxy setting,
 if a bug or an overlooked feature did so. The complete answer is a
-per-session network namespace whose only route is the egress proxy. That
-needs privileges or a container runtime. It is **planned, not
-implemented** (#85, `risks.md` R-03). Production deployments must not
-expose unprotected private services to the runtime host until it exists.
+per-session network namespace whose only route is the egress proxy.
+- It is **implemented** behind `--network-isolation namespace` on Linux
+  (#85, `netns.rs`). Each session gets an unprivileged user and network
+  namespace whose only device is loopback and whose only listener is the
+  session's proxy.
+- It is tested on Linux CI with a probe process, **not yet with an
+  engine**.
+- Production deployments must not expose unprotected private services to
+  the runtime host until an engine runs under it (`risks.md` R-03).
 
 ### Storage and deletion
 

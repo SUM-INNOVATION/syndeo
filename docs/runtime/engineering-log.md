@@ -554,3 +554,44 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
   latency, viewport changes (the mock's never changes), touch and IME
   input, or a person-facing interface. The native clients are to carry the
   interface.
+
+## 2026-12-14, later: a network namespace per session (#85)
+
+- **How.** `--network-isolation namespace` (Linux) gives each session an
+  unprivileged user namespace and network namespace (`netns.rs`).
+  - A process with more than one thread is refused a new user namespace,
+    so the runtime's own binary runs as a single-threaded helper,
+    `syndeo-runtime session-net`. It:
+    1. unshares both namespaces;
+    2. maps the runtime's user and group IDs to themselves, so nothing
+       inside is root;
+    3. brings loopback up and opens the session's proxy socket there;
+    4. passes the socket and handles to both namespaces back over a Unix
+       socket (`SCM_RIGHTS`), then exits.
+  - The proxy accepts inside and connects out from the runtime's
+    namespace. An engine starts its processes inside with
+    `SessionNet::enter` (setns between fork and exec).
+  - No virtual Ethernet pair, route or firewall rule is needed: the
+    namespace has nothing to route to.
+- **Evidence, Linux CI (ARM64, runtime-linux run 49467513444).** A probe process
+  started inside one session's namespace found:
+  - its own proxy reachable, and through it an allowed site answering 200;
+  - another session's proxy refused;
+  - a service on the host's loopback refused;
+  - a TEST-NET address unreachable;
+  - only a loopback device;
+  - the runtime's user ID, not root;
+  - a namespace different from the host's.
+
+  The runtime ran with the flag, starting and deleting sessions.
+- **AppArmor.** The ARM64 Ubuntu 24.04 runner restricts unprivileged user namespaces; its CI step says so, loads a profile granting `userns` to the built runtime binary only, and `aa-status` lists it. The test process, which only joins namespaces, ran with no profile of its own.
+- **Found on the way:** the probe first listed `/sys/class/net`, which
+  shows the devices of the namespace that mounted `/sys`. It reported the
+  host's `eth0` and `docker0` from inside. Asked over netlink, the
+  namespace has only `lo`.
+- **Not done:**
+  - Mutation checks: the code runs only on Linux CI.
+  - An engine started inside: none exists.
+  - The default stays `none`, since the mock opens no connections.
+  - Unix sockets on the filesystem are not separated by network
+    namespaces; the engine's sandbox must cover them (R-03).

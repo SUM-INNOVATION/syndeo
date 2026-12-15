@@ -38,8 +38,10 @@ browser.
      (`viewer.md`). That shows the viewer's own behaviour holds, not that
      any browser works with it. A person-facing interface comes with the
      native clients;
-   - a network namespace per session (R-03, #85), which also closes T11a:
-     one session's browser reaching another session's egress proxy;
+   - a network namespace per session (R-03, #85): implemented behind
+     `--network-isolation namespace` and tested on Linux CI with a probe
+     process. It closes T11a there. An engine must start its processes
+     inside it;
    - Swift and Kotlin clients.
 3. **Browser requirements stay blocked**, and are not replaced by mock
    tests. The viewer's browser half, compatibility, and anything that needs
