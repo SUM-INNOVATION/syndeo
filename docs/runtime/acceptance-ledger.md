@@ -88,3 +88,9 @@ Founder decisions are marked.
 | Stale element reference after navigation | `element_refs_round_trip_and_go_stale_with_their_document` | unit |
 | Oversized messages and bodies | `an_oversized_request_body_is_refused`: a body over the 16 MiB API cap is `invalid_request` and nothing is created | contract |
 | Stream exhaustion | `stream_tickets_are_bounded_and_single_use` | contract |
+| Racing creations past the session limit or a tenant's quota | `limits.rs::racing_creations_never_pass_the_session_limit`, `racing_creations_never_pass_a_tenant_quota` | contract |
+| One tenant taking every session | `limits.rs::a_tenant_at_its_quota_is_refused_and_another_is_not` (default share; an operator's quota wins; lowering one closes nothing) | contract |
+| Connection exhaustion; a request head or body sent slowly | `limits.rs::a_connection_beyond_the_limit_is_closed_and_a_freed_place_is_reused`, `a_request_head_left_unfinished_is_closed_at_the_header_timeout`, `a_body_that_stops_is_cut_off_and_one_that_keeps_coming_is_read` | contract |
+| One credential flooding the runtime | `limits.rs::a_credential_holds_no_more_requests_than_it_may_and_others_go_on`, `a_credential_sending_too_fast_is_told_when_to_retry`; `throttle.rs` units | contract (limits provisional) |
+| A session's browser opening unbounded connections | `egress.rs::the_proxy_holds_no_more_connections_than_its_limit` | unit (real sockets); with a browser: requirement-written (blocked) |
+| One session's browser using another session's egress proxy | none: a gap (security-model T11a), closed by per-session network namespaces (#85) | gap |

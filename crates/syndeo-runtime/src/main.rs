@@ -53,9 +53,48 @@ enum Cmd {
         /// Seconds a connection has to send a request's headers.
         #[arg(long, default_value_t = 30.0)]
         header_timeout_s: f64,
+        /// Seconds a request body has to start arriving; it earns a second
+        /// more for every --body-min-rate bytes received (mod_reqtimeout's
+        /// body=20,MinRate=500).
+        #[arg(long, default_value_t = 20.0)]
+        body_timeout_s: f64,
+        /// Bytes a second a request body must keep up.
+        #[arg(long, default_value_t = 500)]
+        body_min_rate: u64,
+        /// Sessions a tenant without a quota of its own may hold [default:
+        /// --max-sessions shared evenly among the tenants in --apps, rounded
+        /// up].
+        #[arg(long)]
+        max_sessions_per_tenant: Option<usize>,
+        /// Requests one credential may have in flight [default: twice
+        /// --max-sessions]. Provisional: not yet sized from an engine.
+        #[arg(long)]
+        max_in_flight_per_credential: Option<usize>,
+        /// Requests a second one credential may send, sustained.
+        /// Provisional: not yet sized from an engine.
+        #[arg(long, default_value_t = 50.0)]
+        credential_rate: f64,
+        /// Requests one credential may send at once after a quiet spell.
+        #[arg(long, default_value_t = 100.0)]
+        credential_burst: f64,
+        /// Connections each session's egress proxy holds at once [default:
+        /// an eighth of the open-file limit shared among --max-sessions, at
+        /// most 256].
+        #[arg(long)]
+        egress_connections: Option<usize>,
         /// Write the bound address here once listening.
         #[arg(long)]
         ready_file: Option<PathBuf>,
+    },
+    /// Give a tenant a session quota of its own, in the applications file.
+    /// The server reads it when it starts.
+    SetTenantQuota {
+        #[arg(long)]
+        apps: PathBuf,
+        #[arg(long)]
+        tenant: String,
+        #[arg(long)]
+        max_sessions: usize,
     },
     /// Add an application credential and print its token once.
     ProvisionApp {
@@ -94,6 +133,16 @@ async fn main() -> anyhow::Result<()> {
             println!("{token}");
             Ok(())
         }
+        Cmd::SetTenantQuota {
+            apps,
+            tenant,
+            max_sessions,
+        } => {
+            let mut file = AppFile::load(&apps)?;
+            file.set_tenant_quota(TenantId::parse(&tenant)?, max_sessions)?;
+            file.save(&apps)?;
+            Ok(())
+        }
         Cmd::Serve {
             listen,
             state_dir,
@@ -105,21 +154,81 @@ async fn main() -> anyhow::Result<()> {
             max_sessions,
             max_connections,
             header_timeout_s,
+            body_timeout_s,
+            body_min_rate,
+            max_sessions_per_tenant,
+            max_in_flight_per_credential,
+            credential_rate,
+            credential_burst,
+            egress_connections,
             ready_file,
         } => {
+            match syndeo_runtime::util::raise_open_file_limit() {
+                Ok((before, after)) => {
+                    tracing::info!(before, after, "open-file limit raised to the hard limit")
+                }
+                Err(e) => tracing::warn!(error = %e, "could not raise the open-file limit"),
+            }
+            let positive = |seconds: f64, flag: &str| {
+                std::time::Duration::try_from_secs_f64(seconds)
+                    .ok()
+                    .filter(|d| !d.is_zero())
+                    .ok_or_else(|| anyhow::anyhow!("--{flag} must be a positive number"))
+            };
+            anyhow::ensure!(max_sessions > 0, "--max-sessions must be at least 1");
             let mut limits = syndeo_runtime::server::Limits::derived();
             if let Some(n) = max_connections {
                 anyhow::ensure!(n > 0, "--max-connections must be at least 1");
                 limits.max_connections = n;
             }
-            limits.header_timeout = std::time::Duration::try_from_secs_f64(header_timeout_s)
-                .ok()
-                .filter(|d| !d.is_zero())
-                .ok_or_else(|| anyhow::anyhow!("--header-timeout-s must be a positive number"))?;
+            limits.header_timeout = positive(header_timeout_s, "header-timeout-s")?;
+            limits.body_timeout = positive(body_timeout_s, "body-timeout-s")?;
+            anyhow::ensure!(body_min_rate > 0, "--body-min-rate must be at least 1");
+            limits.body_min_rate = body_min_rate;
+            limits.credential.in_flight = max_in_flight_per_credential.unwrap_or(2 * max_sessions);
+            anyhow::ensure!(
+                limits.credential.in_flight > 0,
+                "--max-in-flight-per-credential must be at least 1"
+            );
+            anyhow::ensure!(
+                credential_rate.is_finite() && credential_rate > 0.0,
+                "--credential-rate must be a positive number"
+            );
+            anyhow::ensure!(
+                credential_burst.is_finite() && credential_burst >= 1.0,
+                "--credential-burst must be at least 1"
+            );
+            limits.credential.rate = credential_rate;
+            limits.credential.burst = credential_burst;
+            // Each egress connection holds two descriptors, the browser's and
+            // the network's; an eighth of the limit is a quarter of them,
+            // shared among the sessions. Half goes to API connections, and
+            // the rest to browsers, state and the audit log.
+            let files = syndeo_runtime::util::open_file_limit();
+            let egress_connections =
+                egress_connections.unwrap_or((files / 8 / max_sessions).clamp(1, 256));
+            anyhow::ensure!(
+                egress_connections > 0,
+                "--egress-connections must be at least 1"
+            );
+            if egress_connections < 32 {
+                tracing::warn!(
+                    egress_connections,
+                    open_file_limit = files,
+                    "each session's egress proxy may hold only this many connections; raise the \
+                     open-file limit (LimitNOFILE) or lower --max-sessions"
+                );
+            }
             tracing::info!(
                 max_connections = limits.max_connections,
                 header_timeout_s = limits.header_timeout.as_secs_f64(),
-                "connection limits"
+                body_timeout_s = limits.body_timeout.as_secs_f64(),
+                body_min_rate = limits.body_min_rate,
+                in_flight_per_credential = limits.credential.in_flight,
+                credential_rate = limits.credential.rate,
+                credential_burst = limits.credential.burst,
+                egress_connections,
+                "limits"
             );
             if tls_cert.is_none() && !listen.ip().is_loopback() {
                 anyhow::bail!("without TLS the runtime listens on loopback only");
@@ -130,10 +239,30 @@ async fn main() -> anyhow::Result<()> {
                     Arc::new(syndeo_runtime::mock::MockEngine::default())
                 }
             };
+            let file = AppFile::load(&apps)?;
             let mut cfg = Config::new(state_dir);
             cfg.private_exceptions = allow_private;
             cfg.max_sessions = max_sessions;
-            let auth = Arc::new(Auth::new(AppFile::load(&apps)?));
+            cfg.egress_connections = egress_connections;
+            cfg.default_tenant_sessions = match max_sessions_per_tenant {
+                Some(n) => {
+                    anyhow::ensure!(n > 0, "--max-sessions-per-tenant must be at least 1");
+                    n
+                }
+                None => max_sessions.div_ceil(file.tenant_ids().len().max(1)),
+            };
+            cfg.tenant_sessions = file
+                .tenants
+                .iter()
+                .map(|t| (t.id.clone(), t.max_sessions))
+                .collect();
+            tracing::info!(
+                max_sessions,
+                default_tenant_sessions = cfg.default_tenant_sessions,
+                tenants_with_quotas = cfg.tenant_sessions.len(),
+                "session limits"
+            );
+            let auth = Arc::new(Auth::new(file));
             let rt = Runtime::new(cfg, engine, auth)?;
             let tls = match (tls_cert, tls_key) {
                 (Some(c), Some(k)) => Some(syndeo_runtime::server::load_tls(&c, &k)?),

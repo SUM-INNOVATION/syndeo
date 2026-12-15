@@ -159,6 +159,74 @@ pub fn rfc3339(ms: u64) -> String {
 }
 
 /// A random identifier body: 16 characters of lowercase base32.
+/// The process's open-file limit: its soft `RLIMIT_NOFILE`.
+pub fn open_file_limit() -> usize {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only the struct it is given.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
+        usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX)
+    } else {
+        256
+    }
+}
+
+/// The soft open-file limit the process started with, before
+/// [`raise_open_file_limit`]. A browser the runtime starts should be given
+/// this back, as Go does for the programs it runs: code built around
+/// `select(2)` cannot use descriptors above 1024.
+pub static ORIGINAL_OPEN_FILE_LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// Raise the soft open-file limit to the hard one, as Go programs have done
+/// at startup since Go 1.19. Each API connection, egress connection, state
+/// file and browser holds descriptors, and the soft limit many systems start
+/// a service with (1024 on Linux, 256 on macOS) is the scarcest of them. On
+/// macOS the soft limit may not exceed `kern.maxfilesperproc`, which is what
+/// Go raises it to there. Returns the limit before and after.
+pub fn raise_open_file_limit() -> std::io::Result<(u64, u64)> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only the struct it is given.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let before = limit.rlim_cur;
+    let _ = ORIGINAL_OPEN_FILE_LIMIT.set(before);
+    #[allow(unused_mut)]
+    let mut target = limit.rlim_max;
+    #[cfg(target_os = "macos")]
+    {
+        let mut per_process: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: the name is NUL-terminated and the output buffer is the
+        // size given.
+        let ok = unsafe {
+            libc::sysctlbyname(
+                c"kern.maxfilesperproc".as_ptr(),
+                (&mut per_process as *mut libc::c_int).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        if ok && per_process > 0 {
+            target = target.min(per_process as libc::rlim_t);
+        }
+    }
+    if target > limit.rlim_cur {
+        limit.rlim_cur = target;
+        // SAFETY: setrlimit reads only the struct it is given.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok((before, limit.rlim_cur))
+}
+
 pub fn random_id_body() -> String {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     let mut bytes = [0u8; 16];
@@ -171,6 +239,28 @@ pub fn random_id_body() -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Raised to the hard limit (or, on macOS, kern.maxfilesperproc), never
+    /// lowered, and the limit it started with is kept for browsers.
+    #[test]
+    fn the_open_file_limit_is_raised_and_the_original_kept() {
+        let (before, after) = super::raise_open_file_limit().unwrap();
+        assert!(after >= before, "{before} -> {after}");
+        assert_eq!(super::open_file_limit() as u64, after);
+        assert_eq!(super::ORIGINAL_OPEN_FILE_LIMIT.get().copied(), Some(before));
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes only the struct it is given.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        assert!(limit.rlim_cur <= limit.rlim_max);
+        // Raising again changes nothing.
+        assert_eq!(super::raise_open_file_limit().unwrap().1, after);
+    }
+
     #[test]
     fn rfc3339_known_instants() {
         assert_eq!(super::rfc3339(0), "1970-01-01T00:00:00.000Z");

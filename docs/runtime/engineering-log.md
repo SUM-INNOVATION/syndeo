@@ -394,3 +394,81 @@ The two restored records are unchanged, and every check runs with
   - per-tenant session quotas and per-credential rate limits;
   - a time limit on a slow request body;
   - connection limits in each session's egress proxy.
+
+## 2026-12-14, later: request, tenant, credential and egress limits
+
+The four limits left open above, in the order the owner set.
+
+- **A slow request body.** A body now has to start within 20 s and keep up
+  500 bytes a second. Those are Apache httpd's mod_reqtimeout defaults
+  (`body=20,MinRate=500`): each 500 bytes received earns another second.
+  - A body that falls behind is answered with a new error, 408
+    `request_timeout` (retry: safe). Nothing is executed, and the
+    connection closes, since the rest of the body may still be coming.
+  - The body is read only after authentication, so only a credential
+    holder can send one slowly.
+- **Per-credential limits.** These are keyed by the token's hash. An
+  application's agents and people each have their own token, so one of
+  them cannot starve the others. There are two limits:
+  - **Requests in flight** (default: twice the session limit). A request
+    counts from authentication until its response, including while its body
+    arrives, so the in-flight limit also bounds slow bodies. Event streams
+    are not counted.
+  - **A token-bucket rate**: 50 a second, bursts of 100. A request refused
+    for having too many in flight spends no token.
+
+  Past either limit the runtime answers 429 `rate_limited`, with
+  `Retry-After` and the limit in the error's detail. The numbers are
+  provisional: no agent's request pattern can be measured without an
+  engine.
+- **Per-tenant session quotas.** An operator can set a tenant's quota in
+  the applications file, with `set-tenant-quota`. Otherwise a tenant gets
+  the session limit shared evenly among the file's tenants, rounded up.
+  - The quota is counted and reserved under the same lock as the session
+    limit, so racing creations cannot pass either.
+  - The quota is checked first: it is the cause the tenant can act on, and
+    reporting it says nothing about other tenants.
+  - Lowering a quota closes nothing.
+- **Egress connections.** Each session's egress proxy holds at most a
+  share of the descriptors: an eighth of the open-file limit, divided among
+  the sessions, and at most 256. A connection beyond that is closed and
+  recorded as a refusal.
+  - The runtime warns at start when the share is under 32.
+  - At start the soft open-file limit is raised to the hard limit, as Go
+    programs do. The original limit is kept for browsers, which may rely on
+    `select(2)`.
+- **Found while reading the egress proxy (T11a):** each proxy accepts any
+  loopback connection. Another session's browser, or any local process,
+  could therefore reach it and be judged by that session's policy.
+  Per-session network namespaces (#85) close this. It is recorded as a
+  gap, not fixed here.
+- **Tests:**
+  - A new contract test for each limit, against the runtime process over
+    TLS:
+    - a stalled body is cut off, and a slow body above the rate is read
+      whole;
+    - requests in flight per credential, with `Retry-After`, and the other
+      credential unaffected;
+    - the rate;
+    - tenant quotas, by default share and by an operator's quota, which
+      wins;
+    - racing creations within one tenant.
+  - Unit tests for the token bucket, the egress cap and the open-file
+    limit.
+  - The earlier race test now passes explicit per-credential and
+    per-tenant limits, so it still races the runtime's own limit.
+- **Mutation checks**, in a disposable copy. All nine mutants were killed,
+  each by the test written for it. The unmutated copy passed, and the real
+  worktree was unchanged.
+
+  | Mutant | Killed by |
+  |---|---|
+  | a body never times out | `a_body_that_stops_is_cut_off_and_one_that_keeps_coming_is_read` |
+  | a body earns no time as it arrives | the same test: its slow but steady body is cut off |
+  | requests in flight not held | `a_credential_holds_no_more_requests_than_it_may_and_others_go_on`, and a unit test |
+  | no token spent | `a_credential_sending_too_fast_is_told_when_to_retry`, and two unit tests |
+  | no `Retry-After` | `a_credential_holds_no_more_requests_than_it_may_and_others_go_on` |
+  | no tenant quota | `a_tenant_at_its_quota_is_refused_and_another_is_not`, `racing_creations_never_pass_a_tenant_quota` |
+  | a tenant's creations in flight not counted | `racing_creations_never_pass_a_tenant_quota` |
+  | operator quotas ignored | `a_tenant_at_its_quota_is_refused_and_another_is_not` |
+  | no egress cap | `egress::tests::the_proxy_holds_no_more_connections_than_its_limit` |

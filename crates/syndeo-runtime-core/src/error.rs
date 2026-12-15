@@ -72,6 +72,9 @@ pub enum ErrorCode {
     /// refused to act: nothing was sent to the browser. Retry the same request
     /// (same idempotency key) after a backoff.
     StateNotDurable,
+    /// The request's body did not arrive in time: the server stopped reading
+    /// it and closed the connection. Nothing was executed.
+    RequestTimeout,
     /// The destination is refused by the session's network policy.
     DestinationRefused,
     /// The page refused or failed the action (e.g. the element is disabled).
@@ -102,7 +105,7 @@ impl ErrorCode {
             | RateLimited
             | SessionUnavailable
             | ActionFailed => Retry::AfterChange,
-            OperationInProgress | StateNotDurable | Internal => Retry::Safe,
+            OperationInProgress | StateNotDurable | RequestTimeout | Internal => Retry::Safe,
             OutcomeUnknown | Timeout | Cancelled => Retry::Reconcile,
         }
     }
@@ -117,6 +120,7 @@ impl ErrorCode {
             NotFound | ElementNotFound => 404,
             ControlConflict | StaleEpoch | NotController | IdempotencyKeyReused
             | OperationInProgress | StaleViewport => 409,
+            RequestTimeout => 408,
             ActionFailed => 422,
             RateLimited => 429,
             UnsupportedCapability => 501,
@@ -152,6 +156,7 @@ impl ErrorCode {
             RateLimited => "rate_limited",
             SessionUnavailable => "session_unavailable",
             StateNotDurable => "state_not_durable",
+            RequestTimeout => "request_timeout",
             DestinationRefused => "destination_refused",
             ActionFailed => "action_failed",
             Internal => "internal",
@@ -181,6 +186,7 @@ impl ErrorCode {
         ErrorCode::RateLimited,
         ErrorCode::SessionUnavailable,
         ErrorCode::StateNotDurable,
+        ErrorCode::RequestTimeout,
         ErrorCode::DestinationRefused,
         ErrorCode::ActionFailed,
         ErrorCode::Internal,

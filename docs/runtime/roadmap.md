@@ -26,13 +26,22 @@ browser.
    all excluded (ADR 0005). Each requires excluded components in its core,
    with no build option to remove them. The estimates below cannot start
    until that changes.
-2. **Work that needs no engine continues:**
-   - Swift and Kotlin clients;
-   - authorization boundaries, and resource and connection limits;
-   - network namespace per session (R-03).
+2. **Work that needs no engine continues, in this order:**
+   - resource, connection and authorization limits: the slow-body time
+     limit, per-tenant session quotas, per-credential limits and egress
+     connection caps are in, with provisional numbers (security-model T13).
+     Still open: an application-wide limit across its actor tokens, and
+     per-destination egress limits;
+   - the human viewer: authenticated streaming, input, takeover, private
+     mode and reconnection, built against an explicitly labelled synthetic
+     frame source. It shows that the viewer's own behaviour holds, not that
+     any browser works with it;
+   - a network namespace per session (R-03, #85), which also closes T11a:
+     one session's browser reaching another session's egress proxy;
+   - Swift and Kotlin clients.
 3. **Browser requirements stay blocked**, and are not replaced by mock
-   tests. The human viewer, and anything that needs a real browser, waits
-   for an engine.
+   tests. The viewer's browser half, compatibility, and anything that needs
+   a real browser, wait for an engine.
 
 ## Estimates
 

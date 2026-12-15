@@ -64,6 +64,32 @@ syndeo-runtime serve \
 - `--header-timeout-s S` (default 30, hyper's own default) closes a
   connection that has not sent a whole request head in that time,
   including one idle between requests.
+- `--body-timeout-s S` (default 20) and `--body-min-rate B` (default 500):
+  a request body must start within S seconds and earns a second for every
+  B bytes received, Apache httpd's mod_reqtimeout default
+  (`body=20,MinRate=500`). A body that falls behind is answered 408
+  `request_timeout`; nothing is executed, and the connection closes.
+- `--max-sessions-per-tenant N` is the quota of a tenant that has none of
+  its own. By default, `--max-sessions` is shared evenly among the tenants
+  in the applications file, rounded up. `syndeo-runtime set-tenant-quota
+  --apps FILE --tenant T --max-sessions N` gives one tenant its own quota,
+  which wins; the server reads it when it starts. Lowering a quota closes
+  no session; it refuses the next.
+- `--max-in-flight-per-credential N` (default twice `--max-sessions`),
+  `--credential-rate R` (default 50 a second) and `--credential-burst B`
+  (default 100) hold each credential, application or actor token, to N
+  requests in flight, counted while their bodies arrive, and a token-bucket
+  rate. Past either, 429 `rate_limited` with `Retry-After`. These numbers
+  are provisional: no engine runs, so no agent's request pattern has been
+  measured to size them.
+- `--egress-connections N` caps the connections each session's egress
+  proxy holds at once. By default it is an eighth of the open-file limit
+  shared among `--max-sessions`, at most 256. Below 32 the runtime warns at
+  start: raise the service's open-file limit (`LimitNOFILE`) or lower
+  `--max-sessions`. The cap is provisional, not yet measured against pages.
+- At start, the soft open-file limit is raised to the hard limit, as Go
+  programs do (on macOS, to `kern.maxfilesperproc`). The limit the process
+  started with is kept for browsers it will start.
 - `SIGTERM` stops all engines and exits.
 - On the next start, every session comes back `closed`, with control
   `paused`. Nothing resumes by itself. Actor tokens must be issued again.
@@ -86,6 +112,8 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/syndeo-runtime
 PrivateTmp=yes
 Restart=on-failure
+# The runtime raises its soft open-file limit to this hard limit at start.
+LimitNOFILE=65536
 ```
 
 Whether `NoNewPrivileges` and the other hardening settings suit a real

@@ -163,6 +163,16 @@ impl Server {
         self.b.app = Client::with_ca(&self.base, &self.tokens.1, &self.ca).unwrap();
     }
 
+    /// The two tenants' application tokens, for raw requests.
+    pub fn tokens(&self) -> (&str, &str) {
+        (&self.tokens.0, &self.tokens.1)
+    }
+
+    /// The applications file the runtime reads when it starts.
+    pub fn apps_file(&self) -> PathBuf {
+        self.dir.path().join("apps.json")
+    }
+
     /// Stop the runtime process (SIGTERM, as an operator would) and start it
     /// again on the same state.
     pub fn restart(&mut self) {

@@ -62,10 +62,22 @@ pub struct AppRecord {
     pub scopes: Vec<String>,
 }
 
+/// A session quota the operator gave one tenant.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TenantRecord {
+    pub id: TenantId,
+    pub max_sessions: usize,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppFile {
     pub applications: Vec<AppRecord>,
+    /// Tenants with a session quota of their own. Others get the server's
+    /// default (`--max-sessions-per-tenant`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tenants: Vec<TenantRecord>,
 }
 
 impl AppFile {
@@ -78,6 +90,30 @@ impl AppFile {
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         crate::util::write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        Ok(())
+    }
+
+    /// Every tenant the file names, by an application or a quota.
+    pub fn tenant_ids(&self) -> BTreeSet<TenantId> {
+        self.applications
+            .iter()
+            .map(|a| a.tenant.clone())
+            .chain(self.tenants.iter().map(|t| t.id.clone()))
+            .collect()
+    }
+
+    /// Give `tenant` a session quota of its own, replacing any it had.
+    pub fn set_tenant_quota(
+        &mut self,
+        tenant: TenantId,
+        max_sessions: usize,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(max_sessions > 0, "a quota is at least one session");
+        self.tenants.retain(|t| t.id != tenant);
+        self.tenants.push(TenantRecord {
+            id: tenant,
+            max_sessions,
+        });
         Ok(())
     }
 

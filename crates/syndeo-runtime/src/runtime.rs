@@ -40,6 +40,13 @@ pub struct Config {
     pub restart_limit: u32,
     pub restart_window: Duration,
     pub max_upload_bytes: usize,
+    /// Sessions one tenant may hold at once, for tenants the operator gave
+    /// a quota of their own (`tenants` in the applications file).
+    pub tenant_sessions: HashMap<TenantId, usize>,
+    /// Sessions any other tenant may hold at once.
+    pub default_tenant_sessions: usize,
+    /// Connections one session's egress proxy holds open at once.
+    pub egress_connections: usize,
 }
 
 impl Config {
@@ -52,7 +59,18 @@ impl Config {
             restart_limit: 3,
             restart_window: Duration::from_secs(300),
             max_upload_bytes: 10 * 1024 * 1024,
+            tenant_sessions: HashMap::new(),
+            default_tenant_sessions: 16,
+            egress_connections: 64,
         }
+    }
+
+    /// The most sessions `tenant` may hold at once.
+    pub fn tenant_quota(&self, tenant: &TenantId) -> usize {
+        self.tenant_sessions
+            .get(tenant)
+            .copied()
+            .unwrap_or(self.default_tenant_sessions)
     }
 }
 
@@ -322,18 +340,30 @@ pub struct Runtime {
     pub auth: Arc<Auth>,
     pub audit: Audit,
     sessions: RwLock<HashMap<SessionId, Arc<Session>>>,
-    /// Sessions being created and not yet in `sessions`, counted against
-    /// the session limit. Always locked before `sessions`, never after.
-    creating: Mutex<usize>,
+    /// Sessions being created and not yet in `sessions`, by tenant, counted
+    /// against the session limit and the tenant's quota. Always locked
+    /// before `sessions`, never after.
+    creating: Mutex<HashMap<TenantId, usize>>,
     /// Keys for operations without a session (create_session).
     idempotency: Mutex<Store>,
 }
 
-/// A place under the session limit, held while a session is created. It is
-/// given back when the session is inserted, or when the creation fails.
+/// A place under the session limit and the tenant's quota, held while a
+/// session is created. It is given back when the session is inserted, or
+/// when the creation fails.
 struct Reservation<'a> {
     rt: &'a Runtime,
+    tenant: TenantId,
     held: bool,
+}
+
+fn release(creating: &mut HashMap<TenantId, usize>, tenant: &TenantId) {
+    if let Some(n) = creating.get_mut(tenant) {
+        *n -= 1;
+        if *n == 0 {
+            creating.remove(tenant);
+        }
+    }
 }
 
 impl Reservation<'_> {
@@ -342,7 +372,7 @@ impl Reservation<'_> {
     fn insert(mut self, id: SessionId, session: Arc<Session>) {
         let mut creating = self.rt.creating.lock().unwrap();
         self.rt.sessions.write().unwrap().insert(id, session);
-        *creating -= 1;
+        release(&mut creating, &self.tenant);
         self.held = false;
     }
 }
@@ -350,7 +380,7 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if self.held {
-            *self.rt.creating.lock().unwrap() -= 1;
+            release(&mut self.rt.creating.lock().unwrap(), &self.tenant);
         }
     }
 }
@@ -450,6 +480,7 @@ fn refused_before_effect(code: ErrorCode) -> bool {
     matches!(
         code,
         StateNotDurable
+            | RequestTimeout
             | InvalidRequest
             | Unauthenticated
             | Forbidden
@@ -483,7 +514,7 @@ impl Runtime {
             auth,
             audit,
             sessions: RwLock::new(HashMap::new()),
-            creating: Mutex::new(0),
+            creating: Mutex::new(HashMap::new()),
             idempotency: Mutex::new(Store::new(10_000)),
         });
         rt.load_keys()?;
@@ -1031,25 +1062,47 @@ impl Runtime {
             return Err(ApiError::unsupported("persistent_profiles"));
         }
         // Counted and reserved while holding the count of creations: two
-        // creations that race cannot both take the last place.
+        // creations that race cannot both take the last place, under the
+        // runtime's limit or the tenant's quota.
         let reservation = {
             let mut creating = self.creating.lock().unwrap();
-            let live = self
-                .sessions
-                .read()
-                .unwrap()
-                .values()
-                .filter(|s| s.inner.lock().unwrap().lifecycle != Lifecycle::Deleted)
-                .count();
-            if live + *creating >= self.cfg.max_sessions {
+            let (live, tenant_live) = {
+                let sessions = self.sessions.read().unwrap();
+                let mut live = 0;
+                let mut tenant_live = 0;
+                for s in sessions.values() {
+                    if s.inner.lock().unwrap().lifecycle != Lifecycle::Deleted {
+                        live += 1;
+                        if s.tenant == p.tenant {
+                            tenant_live += 1;
+                        }
+                    }
+                }
+                (live, tenant_live)
+            };
+            // The tenant's own quota first: it is the cause the tenant can act
+            // on, and reporting it says nothing of other tenants' sessions.
+            let quota = self.cfg.tenant_quota(&p.tenant);
+            let tenant_pending = creating.get(&p.tenant).copied().unwrap_or(0);
+            if tenant_live + tenant_pending >= quota {
+                return Err(ApiError::new(
+                    ErrorCode::ResourceExhausted,
+                    "this tenant is at its session quota",
+                )
+                .with_detail(json!({ "limit": "tenant_sessions", "max": quota })));
+            }
+            let pending: usize = creating.values().sum();
+            if live + pending >= self.cfg.max_sessions {
                 return Err(ApiError::new(
                     ErrorCode::ResourceExhausted,
                     "the runtime is at its session limit",
-                ));
+                )
+                .with_detail(json!({ "limit": "sessions", "max": self.cfg.max_sessions })));
             }
-            *creating += 1;
+            *creating.entry(p.tenant.clone()).or_insert(0) += 1;
             Reservation {
                 rt: self,
+                tenant: p.tenant.clone(),
                 held: true,
             }
         };
@@ -1123,7 +1176,7 @@ impl Runtime {
             let mut inner = s.inner.lock().unwrap();
             inner.lifecycle = Lifecycle::Starting;
         }
-        let egress = match Egress::start(s.policy.clone()).await {
+        let egress = match Egress::start(s.policy.clone(), self.cfg.egress_connections).await {
             Ok(e) => Arc::new(e),
             Err(e) => {
                 s.inner.lock().unwrap().lifecycle = Lifecycle::Closed;

@@ -2,9 +2,10 @@
 //! authentication, JSON bodies, server-sent events for streams, TLS.
 
 use crate::runtime::Runtime;
-use bytes::Bytes;
+use crate::throttle::{CredentialLimits, Gate, Refusal};
+use bytes::{Bytes, BytesMut};
 use http::{HeaderValue, Method, Request, Response, StatusCode};
-use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited, StreamBody};
+use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -13,7 +14,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use syndeo_runtime_core::error::{ApiError, ErrorCode};
 use syndeo_runtime_core::{ops, API_VERSION};
 use tokio::net::TcpListener;
@@ -22,8 +23,8 @@ type Body = BoxBody<Bytes, Infallible>;
 
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
-/// How many connections may be open at once, and how long one has to send
-/// a request's headers.
+/// How many connections may be open at once, how long one has to send a
+/// request, and what one credential may ask of the server.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Connections beyond this are closed as they arrive, before TLS.
@@ -31,6 +32,13 @@ pub struct Limits {
     /// A connection that has not sent a whole request head in this time,
     /// including one idle between requests, is closed.
     pub header_timeout: Duration,
+    /// A request body must start arriving within this time, and earns one
+    /// second more for every `body_min_rate` bytes that arrive.
+    pub body_timeout: Duration,
+    /// Bytes a second below which a body runs out of time.
+    pub body_min_rate: u64,
+    /// What each credential may have in flight, and how fast it may ask.
+    pub credential: CredentialLimits,
 }
 
 impl Limits {
@@ -40,22 +48,102 @@ impl Limits {
     ///   egress proxies and engines need. Not yet measured under load.
     /// - header timeout: hyper's own default, 30 seconds, which applies only
     ///   when a timer is set, and none was before.
+    /// - body: Apache httpd's mod_reqtimeout default, `body=20,MinRate=500`:
+    ///   20 seconds, and a second more for every 500 bytes received. The
+    ///   body is read only after the credential is authenticated, so only a
+    ///   credential holder can send one slowly, and it counts against that
+    ///   credential's requests in flight while it does.
+    /// - per credential: provisional, not measured. No engine runs, so no
+    ///   agent's real request pattern exists to size them from. Requests in
+    ///   flight default to twice the session limit (set by the caller, who
+    ///   knows it); the rate to 50 a second with bursts of 100, far above
+    ///   what one agent driving a browser is expected to need and well
+    ///   below what one credential could otherwise ask.
     pub fn derived() -> Limits {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: getrlimit writes only the struct it is given.
-        let files = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
-            usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX)
-        } else {
-            256
-        };
+        let files = crate::util::open_file_limit();
         Limits {
             max_connections: (files / 2).max(1),
             header_timeout: Duration::from_secs(30),
+            body_timeout: Duration::from_secs(20),
+            body_min_rate: 500,
+            credential: CredentialLimits {
+                in_flight: 32,
+                rate: 50.0,
+                burst: 100.0,
+            },
         }
     }
+}
+
+/// Why a body could not be read.
+enum BodyError {
+    TooLarge,
+    TimedOut,
+    Unreadable,
+}
+
+/// Read a whole body of at most `max` bytes. It must start within `initial`
+/// and keeps earning a second for every `min_rate` bytes that arrive, as
+/// mod_reqtimeout's `body=` does.
+async fn read_body<B>(
+    mut body: B,
+    max: usize,
+    initial: Duration,
+    min_rate: u64,
+) -> Result<Bytes, BodyError>
+where
+    B: hyper::body::Body<Data = Bytes> + Unpin,
+{
+    let start = tokio::time::Instant::now();
+    let mut deadline = start + initial;
+    let mut buf = BytesMut::new();
+    loop {
+        let frame = match tokio::time::timeout_at(deadline, body.frame()).await {
+            Err(_) => return Err(BodyError::TimedOut),
+            Ok(None) => return Ok(buf.freeze()),
+            Ok(Some(Err(_))) => return Err(BodyError::Unreadable),
+            Ok(Some(Ok(f))) => f,
+        };
+        if let Ok(data) = frame.into_data() {
+            if buf.len() + data.len() > max {
+                return Err(BodyError::TooLarge);
+            }
+            buf.extend_from_slice(&data);
+            deadline = start
+                + initial
+                + Duration::from_secs_f64(buf.len() as f64 / min_rate.max(1) as f64);
+        }
+    }
+}
+
+fn refused(r: Refusal) -> Response<Body> {
+    let (e, wait) = match r {
+        Refusal::InFlight { max } => (
+            ApiError::new(
+                ErrorCode::RateLimited,
+                "this credential has as many requests in flight as it may",
+            )
+            .with_detail(json!({ "limit": "requests_in_flight", "max": max })),
+            Duration::from_secs(1),
+        ),
+        Refusal::Rate { retry_after } => (
+            ApiError::new(
+                ErrorCode::RateLimited,
+                "this credential is sending requests faster than it may",
+            )
+            .with_detail(json!({
+                "limit": "request_rate",
+                "retry_after_ms": retry_after.as_millis().max(1),
+            })),
+            retry_after,
+        ),
+    };
+    let mut r = error_response(&e);
+    // RFC 9110 section 10.2.3: whole seconds, rounded up.
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    r.headers_mut()
+        .insert(http::header::RETRY_AFTER, HeaderValue::from(seconds.max(1)));
+    r
 }
 
 fn json_response(status: u16, body: &Value, epoch: Option<u64>) -> Response<Body> {
@@ -99,7 +187,12 @@ fn error_response(e: &ApiError) -> Response<Body> {
     r
 }
 
-async fn handle(rt: Arc<Runtime>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+async fn handle(
+    rt: Arc<Runtime>,
+    gate: Arc<Gate>,
+    limits: Limits,
+    req: Request<Incoming>,
+) -> Result<Response<Body>, Infallible> {
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     if method == Method::GET && path == "/v1/health" {
@@ -124,8 +217,15 @@ async fn handle(rt: Arc<Runtime>, req: Request<Incoming>) -> Result<Response<Bod
         Ok(p) => p,
         Err(e) => return Ok(error_response(&e)),
     };
+    // Counted from here, through the body's arrival, to the response. An
+    // event stream spends a token but is not held: it is meant to stay open.
+    let streaming = spec.name == "stream_events";
+    let _ticket = match gate.admit(&principal.credential, Instant::now(), !streaming) {
+        Ok(t) => t,
+        Err(r) => return Ok(refused(r)),
+    };
 
-    if spec.name == "stream_events" {
+    if streaming {
         if !principal.has_scope(spec.scope) {
             return Ok(error_response(&ApiError::new(
                 ErrorCode::Forbidden,
@@ -169,9 +269,27 @@ async fn handle(rt: Arc<Runtime>, req: Request<Incoming>) -> Result<Response<Bod
     let timeout = header("syndeo-timeout-ms")
         .and_then(|t| t.parse::<u64>().ok())
         .map(Duration::from_millis);
-    let bytes = match Limited::new(req.into_body(), MAX_BODY).collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => {
+    let bytes = match read_body(
+        req.into_body(),
+        MAX_BODY,
+        limits.body_timeout,
+        limits.body_min_rate,
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(BodyError::TimedOut) => {
+            let mut r = error_response(&ApiError::new(
+                ErrorCode::RequestTimeout,
+                "the request body did not arrive in time; nothing was executed",
+            ));
+            // The rest of the body may still be on its way: this connection
+            // cannot carry another request.
+            r.headers_mut()
+                .insert(http::header::CONNECTION, HeaderValue::from_static("close"));
+            return Ok(r);
+        }
+        Err(BodyError::TooLarge | BodyError::Unreadable) => {
             return Ok(error_response(&ApiError::new(
                 ErrorCode::InvalidRequest,
                 "the request body is too large or unreadable",
@@ -227,6 +345,7 @@ pub async fn serve(
 ) {
     tokio::pin!(shutdown);
     let open = Arc::new(tokio::sync::Semaphore::new(limits.max_connections));
+    let gate = Gate::new(limits.credential);
     loop {
         let accepted = tokio::select! {
             r = listener.accept() => r,
@@ -251,9 +370,10 @@ pub async fn serve(
         };
         let rt = rt.clone();
         let tls = tls.clone();
+        let gate = gate.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let service = service_fn(move |req| handle(rt.clone(), req));
+            let service = service_fn(move |req| handle(rt.clone(), gate.clone(), limits, req));
             let mut builder = hyper::server::conn::http1::Builder::new();
             builder
                 .timer(TokioTimer::new())

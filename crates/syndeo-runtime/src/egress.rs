@@ -163,7 +163,11 @@ impl Egress {
         self.refusals.lock().unwrap().iter().cloned().collect()
     }
 
-    pub async fn start(policy: EgressPolicy) -> std::io::Result<Egress> {
+    /// Start the proxy. It holds at most `max_connections` of the browser's
+    /// connections at once; one more is closed as it arrives and recorded
+    /// as a refusal. Each connection holds at most one connection to the
+    /// network at a time, so this bounds those too.
+    pub async fn start(policy: EgressPolicy, max_connections: usize) -> std::io::Result<Egress> {
         let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).await?;
         let addr = listener.local_addr()?;
         let refusals = Arc::new(Mutex::new(VecDeque::new()));
@@ -171,6 +175,7 @@ impl Egress {
             policy,
             refusals: refusals.clone(),
         });
+        let open = Arc::new(tokio::sync::Semaphore::new(max_connections));
         let task = tokio::spawn(async move {
             loop {
                 let Ok((stream, peer)) = listener.accept().await else {
@@ -179,8 +184,14 @@ impl Egress {
                 if !peer.ip().is_loopback() {
                     continue;
                 }
+                let Ok(permit) = open.clone().try_acquire_owned() else {
+                    drop(stream);
+                    state.record("", "", 0, "the session's connection limit");
+                    continue;
+                };
                 let state = state.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let service = service_fn(move |req| handle(state.clone(), req));
                     let _ = hyper::server::conn::http1::Builder::new()
                         .preserve_header_case(true)
@@ -206,6 +217,11 @@ struct State {
 
 impl State {
     fn refuse(&self, scheme: &str, host: &str, port: u16, reason: &'static str) -> Response<Body> {
+        self.record(scheme, host, port, reason);
+        status(StatusCode::FORBIDDEN, reason)
+    }
+
+    fn record(&self, scheme: &str, host: &str, port: u16, reason: &'static str) {
         tracing::info!(target: "egress", scheme, host, port, reason, "refused");
         let mut r = self.refusals.lock().unwrap();
         if r.len() >= 100 {
@@ -217,7 +233,6 @@ impl State {
             port,
             reason,
         });
-        status(StatusCode::FORBIDDEN, reason)
     }
 
     /// Resolve and pick an address every check passes for. All candidates
@@ -497,11 +512,14 @@ mod tests {
     async fn the_proxy_forwards_what_is_allowed_and_refuses_the_rest() {
         let origin = origin_server().await;
         let allowed = format!("http://{origin}");
-        let egress = Egress::start(EgressPolicy {
-            allow: vec![OriginPattern::parse(&allowed).unwrap()],
-            deny: vec![],
-            private_exceptions: vec![origin],
-        })
+        let egress = Egress::start(
+            EgressPolicy {
+                allow: vec![OriginPattern::parse(&allowed).unwrap()],
+                deny: vec![],
+                private_exceptions: vec![origin],
+            },
+            64,
+        )
         .await
         .unwrap();
 
@@ -541,10 +559,13 @@ mod tests {
     async fn a_public_name_that_resolves_privately_is_refused() {
         // `localhost` is allowed by name here; it resolves to loopback, which
         // the operator did not allow: the address check refuses it.
-        let egress = Egress::start(EgressPolicy {
-            allow: vec![OriginPattern::parse("https://localhost").unwrap()],
-            ..Default::default()
-        })
+        let egress = Egress::start(
+            EgressPolicy {
+                allow: vec![OriginPattern::parse("https://localhost").unwrap()],
+                ..Default::default()
+            },
+            64,
+        )
         .await
         .unwrap();
         let r = through(
@@ -571,13 +592,16 @@ mod tests {
             s.read_exact(&mut buf).await.unwrap();
             s.write_all(&buf).await.unwrap();
         });
-        let egress = Egress::start(EgressPolicy {
-            allow: vec![
-                OriginPattern::parse(&format!("https://127.0.0.1:{}", echo.port())).unwrap(),
-            ],
-            deny: vec![],
-            private_exceptions: vec![echo],
-        })
+        let egress = Egress::start(
+            EgressPolicy {
+                allow: vec![
+                    OriginPattern::parse(&format!("https://127.0.0.1:{}", echo.port())).unwrap(),
+                ],
+                deny: vec![],
+                private_exceptions: vec![echo],
+            },
+            64,
+        )
         .await
         .unwrap();
         let mut s = TcpStream::connect(egress.addr).await.unwrap();
@@ -601,5 +625,50 @@ mod tests {
         let mut back = [0u8; 5];
         s.read_exact(&mut back).await.unwrap();
         assert_eq!(&back, b"hello");
+    }
+
+    /// The proxy holds at most its limit of the browser's connections: one
+    /// more is closed as it arrives and recorded as a refusal, and a place
+    /// given back is taken by the next.
+    #[tokio::test]
+    async fn the_proxy_holds_no_more_connections_than_its_limit() {
+        let egress = Egress::start(EgressPolicy::default(), 2).await.unwrap();
+        let first = TcpStream::connect(egress.addr).await.unwrap();
+        let _second = TcpStream::connect(egress.addr).await.unwrap();
+        let mut third = TcpStream::connect(egress.addr).await.unwrap();
+        let mut out = Vec::new();
+        let closed = tokio::time::timeout(Duration::from_secs(5), third.read_to_end(&mut out))
+            .await
+            .expect("the connection beyond the limit was left open");
+        assert!(closed.is_ok() || out.is_empty(), "{closed:?}");
+        assert!(out.is_empty(), "it was answered: {out:?}");
+        assert!(
+            egress
+                .refusals()
+                .iter()
+                .any(|r| r.reason == "the session's connection limit"),
+            "{:?}",
+            egress.refusals()
+        );
+
+        drop(first);
+        let start = std::time::Instant::now();
+        loop {
+            // A served connection is answered: a private destination is
+            // refused with 403 by the policy, not by the limit.
+            let said = through(
+                egress.addr,
+                "CONNECT 10.0.0.1:443 HTTP/1.1\r\nHost: 10.0.0.1:443\r\n\r\n".into(),
+            )
+            .await;
+            if said.starts_with("HTTP/1.1 403") {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the freed place was not reused: {said:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
