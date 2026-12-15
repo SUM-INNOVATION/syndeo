@@ -1,0 +1,67 @@
+# The runtime's native clients, tested against the runtime itself.
+#
+# The Swift client's tests run on macOS against the runtime binary serving
+# the deterministic mock engine (crates/syndeo-runtime/tests/swift_client.rs),
+# which fails if the client's live suite was skipped. No browser is installed
+# or run: the mock is not a browser, and its frames are labelled test cards.
+#
+# No secrets and no environment: this runs on pull requests.
+name: runtime-clients
+
+# Both triggers watch the runtime's paths (as runtime-linux.yml does) and the
+# clients'. ci/runtime/check-triggers.py fails the job if the two lists
+# differ or miss any of them.
+on:
+  pull_request:
+    paths:
+      - "clients/swift/**"
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-clients.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  push:
+    branches: [main]
+    paths:
+      - "clients/swift/**"
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-clients.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-clients-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 3
+  RUST_BACKTRACE: 1
+
+jobs:
+  swift:
+    name: Swift client against the runtime (macOS, mock engine)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -I ci/runtime/check-triggers.py
+      - run: swift --version
+      # The generated operation and error tables match the server's.
+      - run: cargo test -p syndeo-runtime-core --locked client_tables
+      - run: cargo test -p syndeo-runtime --test swift_client --locked -- --ignored --nocapture

@@ -1,9 +1,9 @@
-"""Check that runtime-linux runs whenever something the runtime builds from changes.
+"""Check that the runtime's workflows run whenever something the runtime builds from changes.
 
     python3 -I ci/runtime/check-triggers.py
 
-runtime-linux.yml's pull_request and push triggers each list paths. This
-fails unless:
+runtime-linux.yml and runtime-clients.yml each list paths in their
+pull_request and push triggers. This fails unless, for each:
 - the two lists are identical, so a change tested on a pull request is
   tested again on main;
 - they hold the workspace manifest, the lock file, ci/runtime/** and the
@@ -14,6 +14,8 @@ fails unless:
 - they hold `crates/syndeo-net/**`: the network process re-exports the
   runtime's address classifier, so the two share one reviewed
   implementation;
+- runtime-clients.yml also holds each native client's directory, since it
+  tests them against the runtime;
 - `crates/syndeo-net/src/reach.rs` is still only that re-export, so there
   is no second classifier to drift from the one the runtime tests.
 
@@ -27,14 +29,18 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-WORKFLOW = ".github/workflows/runtime-linux.yml"
+# Each workflow, and what it watches beyond the runtime's own closure.
+WORKFLOWS = {
+    ".github/workflows/runtime-linux.yml": [],
+    ".github/workflows/runtime-clients.yml": ["clients/swift/**"],
+}
 RUNTIME = ["syndeo-runtime", "syndeo-runtime-core", "syndeo-runtime-client", "syndeo-reach"]
-ALWAYS = ["Cargo.toml", "Cargo.lock", "ci/runtime/**", WORKFLOW]
+ALWAYS = ["Cargo.toml", "Cargo.lock", "ci/runtime/**"]
 SHARED = ["crates/syndeo-net/**"]
 REEXPORT = "pub use syndeo_reach::*;"
 
 
-def trigger_paths(text, event):
+def trigger_paths(text, event, workflow):
     """The `paths:` list under `on: <event>:`."""
     m = re.search(
         r"^  " + event + r":\n(?:    [^\n]*\n)*?    paths:\n((?:      - [^\n]*\n)+)",
@@ -42,7 +48,7 @@ def trigger_paths(text, event):
         re.M,
     )
     if not m:
-        sys.exit(f"{WORKFLOW}: no paths list for {event}")
+        sys.exit(f"{workflow}: no paths list for {event}")
     return [line.strip()[2:].strip().strip('"') for line in m.group(1).splitlines()]
 
 
@@ -72,20 +78,23 @@ def workspace_closure():
 
 
 def main():
-    with open(os.path.join(ROOT, WORKFLOW)) as f:
-        text = f.read()
-    pr = trigger_paths(text, "pull_request")
-    push = trigger_paths(text, "push")
     errors = []
-    if pr != push:
-        errors.append(f"the pull_request and push lists differ:\n  {pr}\n  {push}")
     closure = workspace_closure()
-    for name, pattern in sorted(closure.items()):
-        if pattern not in pr:
-            errors.append(f"{pattern} ({name}, which the runtime builds from) is not watched")
-    for pattern in ALWAYS + SHARED:
-        if pattern not in pr:
-            errors.append(f"{pattern} is not watched")
+    watched = 0
+    for workflow, extra in WORKFLOWS.items():
+        with open(os.path.join(ROOT, workflow)) as f:
+            text = f.read()
+        pr = trigger_paths(text, "pull_request", workflow)
+        push = trigger_paths(text, "push", workflow)
+        watched += len(pr)
+        if pr != push:
+            errors.append(f"{workflow}: the pull_request and push lists differ:\n  {pr}\n  {push}")
+        for name, pattern in sorted(closure.items()):
+            if pattern not in pr:
+                errors.append(f"{workflow}: {pattern} ({name}, which the runtime builds from) is not watched")
+        for pattern in ALWAYS + SHARED + extra + [workflow]:
+            if pattern not in pr:
+                errors.append(f"{workflow}: {pattern} is not watched")
     with open(os.path.join(ROOT, "crates/syndeo-net/src/reach.rs")) as f:
         code = [
             line.strip()
@@ -102,7 +111,7 @@ def main():
             print(f"check-triggers: {e}", file=sys.stderr)
         sys.exit(1)
     print(
-        f"check-triggers: ok ({len(pr)} paths; runtime builds from "
+        f"check-triggers: ok ({len(WORKFLOWS)} workflows, {watched} paths; runtime builds from "
         f"{', '.join(sorted(closure))})"
     )
 

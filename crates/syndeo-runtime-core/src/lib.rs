@@ -17,6 +17,8 @@
 //!   request's digest, including the "outcome unknown" state.
 //! - [`model`]: request and response bodies.
 
+#[cfg(test)]
+mod client_tables;
 pub mod control;
 pub mod error;
 pub mod idempotency;

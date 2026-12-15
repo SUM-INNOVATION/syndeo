@@ -20,6 +20,14 @@ pub struct Tenant {
     pub app: Client,
 }
 
+/// The certificate the runtime serves, its key, and the CA a client trusts
+/// for it.
+pub struct Identity {
+    pub cert_pem: String,
+    pub key_pem: String,
+    pub ca_pem: String,
+}
+
 pub struct Server {
     child: Option<Child>,
     pub dir: tempfile::TempDir,
@@ -90,14 +98,31 @@ impl Server {
         env: Vec<(String, String)>,
         args: Vec<String>,
     ) -> Server {
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+        let identity = Identity {
+            cert_pem: cert.cert.pem(),
+            key_pem: cert.signing_key.serialize_pem(),
+            ca_pem: cert.cert.pem(),
+        };
+        Self::start_with_identity(engine, allow_private, env, args, identity)
+    }
+
+    /// Start the runtime serving `identity`'s certificate.
+    #[allow(dead_code)]
+    pub fn start_with_identity(
+        engine: &str,
+        allow_private: Vec<SocketAddr>,
+        env: Vec<(String, String)>,
+        args: Vec<String>,
+        identity: Identity,
+    ) -> Server {
         let dir = tempfile::tempdir().unwrap();
         let apps = dir.path().join("apps.json");
         let ta = provision(&apps, "app_alpha", "ten_alpha");
         let tb = provision(&apps, "app_beta", "ten_beta");
-        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
-        std::fs::write(dir.path().join("cert.pem"), cert.cert.pem()).unwrap();
-        std::fs::write(dir.path().join("key.pem"), cert.signing_key.serialize_pem()).unwrap();
-        let ca = cert.cert.pem().into_bytes();
+        std::fs::write(dir.path().join("cert.pem"), &identity.cert_pem).unwrap();
+        std::fs::write(dir.path().join("key.pem"), &identity.key_pem).unwrap();
+        let ca = identity.ca_pem.into_bytes();
         let mut s = Server {
             child: None,
             dir,
