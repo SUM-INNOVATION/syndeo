@@ -499,3 +499,53 @@ The four limits left open above, in the order the owner set.
   - simd-adler32, used by `syndeo-ui`'s PNG decoding, says its aarch64 NEON
     code is converted from Chromium's zlib. It ships in the macOS package.
     The runtime does not use it.
+
+## 2026-12-14, later: the human viewer, against synthetic frames
+
+Directed by the owner: the missing engine does not block the viewer's own
+behaviour. `viewer.md` has the rules and what the tests do and do not show.
+
+- **The synthetic frame source.** The mock engine's frames were the bytes
+  `mock-frame-N`, labelled as JPEG. They are now real images: 640 by 400
+  PNG test cards, labelled across the top `SYNTHETIC FRAME - NO BROWSER`,
+  showing the last pointer position the engine received and never typed
+  text. A card is encoded again only when what it shows changes. One was
+  read back by macOS's `sips` as well as by the tests' reader.
+- **An encoder without vendor code.** The `png` crate, already in the lock
+  for the desktop UI, was not used: it needs `fdeflate`, which needs
+  `simd-adler32`, whose aarch64 code is converted from Chromium's zlib.
+  The runtime writes the PNG chunks itself, with miniz_oxide (its `simd`
+  feature off) and crc32fast. That adds two dependency edges to the lock
+  and no new package. `simd-adler32` is now an open item for `syndeo-ui`.
+- **The viewer** is in the Rust client. It:
+  - streams with the person's own credential;
+  - keeps only the latest frame;
+  - reconnects by itself with doubling, randomised waits, and stops for
+    good on a refusal that time will not change;
+  - never takes control by itself;
+  - sends input in order, aimed at the epoch and viewport the person saw.
+  The client also gained `pointer` (send pointer input), which it lacked.
+- **Tests:** six contract tests against the runtime process over TLS, one
+  through a relay that cuts every connection and then refuses new ones.
+  Each passed three runs in a row. Three unit tests cover the waits, the
+  refusal classes and the control-view ordering. Two more cover the card.
+- **Mutation checks**, in a disposable copy. All eight mutants were
+  killed. The unmutated copy passed, and the real worktree was unchanged.
+
+  | Mutant | Killed by |
+  |---|---|
+  | the viewer never reconnects | the dropped-connection, revocation and private-mode tests |
+  | the viewer resumes control by itself | `a_dropped_connection_leaves_control_with_nobody_until_the_person_resumes` |
+  | every refusal is retried | the credential, revocation and private-mode tests, and a unit test |
+  | input numbering is not resynchronised | `the_persons_input_reaches_the_engine_and_shows_in_the_next_frame` |
+  | an older control view replaces a newer one | `viewer::tests::an_older_control_view_never_replaces_a_newer_one` |
+  | a control call's answer is not shown | the input and dropped-connection tests |
+  | the engine ignores pointer input | four of the six contract tests |
+  | frames carry no label | the credential test, and the card's unit test |
+
+  Not covered: the viewport fence from the viewer's side, since the mock's
+  viewport never changes.
+- **What this does not show:** anything about a browser, frame rate or
+  latency, viewport changes (the mock's never changes), touch and IME
+  input, or a person-facing interface. The native clients are to carry the
+  interface.

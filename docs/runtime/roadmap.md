@@ -34,8 +34,10 @@ browser.
      per-destination egress limits;
    - the human viewer: authenticated streaming, input, takeover, private
      mode and reconnection, built against an explicitly labelled synthetic
-     frame source. It shows that the viewer's own behaviour holds, not that
-     any browser works with it;
+     frame source. Its behaviour is in the Rust client and contract-tested
+     (`viewer.md`). That shows the viewer's own behaviour holds, not that
+     any browser works with it. A person-facing interface comes with the
+     native clients;
    - a network namespace per session (R-03, #85), which also closes T11a:
      one session's browser reaching another session's egress proxy;
    - Swift and Kotlin clients.

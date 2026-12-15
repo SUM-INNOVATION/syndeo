@@ -278,3 +278,108 @@ where
     }
     panic!("timed out waiting for {what}");
 }
+
+/// A TCP relay in front of the runtime, standing in for a network that can
+/// fail: [`Relay::sever`] cuts every connection through it, and while it is
+/// down it closes new connections at once.
+pub struct Relay {
+    pub addr: SocketAddr,
+    down: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    open: std::sync::Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+    accept: tokio::task::JoinHandle<()>,
+}
+
+impl Relay {
+    pub async fn start(target: &str) -> Relay {
+        use std::sync::atomic::Ordering;
+        let target: SocketAddr = target
+            .trim_start_matches("https://")
+            .parse()
+            .expect("the runtime's address");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let down = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let open = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (d, o) = (down.clone(), open.clone());
+        let accept = tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                if d.load(Ordering::SeqCst) {
+                    drop(client);
+                    continue;
+                }
+                let task = tokio::spawn(async move {
+                    if let Ok(mut server) = tokio::net::TcpStream::connect(target).await {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    }
+                });
+                o.lock().unwrap().push(task);
+            }
+        });
+        Relay {
+            addr,
+            down,
+            open,
+            accept,
+        }
+    }
+
+    /// The runtime's address, through the relay.
+    pub fn base(&self) -> String {
+        format!("https://{}", self.addr)
+    }
+
+    /// Cut every connection through the relay, as a failed network would.
+    pub fn sever(&self) {
+        for task in self.open.lock().unwrap().drain(..) {
+            task.abort();
+        }
+    }
+
+    /// While down, new connections are closed at once.
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.accept.abort();
+        self.sever();
+    }
+}
+
+/// Read a PNG as the synthetic frame source writes it (8-bit RGB, no
+/// filtering), checking every chunk's checksum. Returns width, height and
+/// pixels.
+pub fn png_pixels(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+    let (mut at, mut size, mut idat) = (8, (0u32, 0u32), Vec::new());
+    loop {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let body = &bytes[at + 4..at + 8 + len];
+        let crc = u32::from_be_bytes(bytes[at + 8 + len..at + 12 + len].try_into().unwrap());
+        assert_eq!(crc32fast::hash(body), crc, "chunk checksum");
+        match &body[..4] {
+            b"IHDR" => {
+                size = (
+                    u32::from_be_bytes(body[4..8].try_into().unwrap()),
+                    u32::from_be_bytes(body[8..12].try_into().unwrap()),
+                );
+                assert_eq!(&body[12..17], &[8, 2, 0, 0, 0], "8-bit RGB");
+            }
+            b"IDAT" => idat.extend_from_slice(&body[4..]),
+            b"IEND" => break,
+            other => panic!("unexpected chunk {other:?}"),
+        }
+        at += 12 + len;
+    }
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).unwrap();
+    let row = size.0 as usize * 3;
+    let mut rgb = Vec::with_capacity(row * size.1 as usize);
+    for line in raw.chunks_exact(row + 1) {
+        assert_eq!(line[0], 0, "filter type");
+        rgb.extend_from_slice(&line[1..]);
+    }
+    assert_eq!(rgb.len(), row * size.1 as usize);
+    (size.0, size.1, rgb)
+}

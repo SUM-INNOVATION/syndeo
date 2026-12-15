@@ -228,7 +228,10 @@ blocked, and mock results never count as browser results.
 ## Consequences
 
 - Ledger rows that need a browser stay *requirement-written (blocked)*. So
-  do the human viewer and resource measurement.
+  does resource measurement.
+- The human viewer was blocked here too. On 2026-12-14 the owner directed
+  that its own behaviour be built against an explicitly labelled synthetic
+  frame source (`viewer.md`). With a browser, it stays blocked.
 - `--engine` accepts only `mock`. A new engine is added behind the `Engine`
   interface; the API and the client don't change.
 - When an engine is chosen, these apply to it unchanged:

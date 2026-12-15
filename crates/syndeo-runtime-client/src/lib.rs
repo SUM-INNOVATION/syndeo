@@ -20,6 +20,8 @@ use syndeo_runtime_core::ids::{ActorId, ElementRef, Epoch, SessionId};
 use syndeo_runtime_core::model::*;
 use syndeo_runtime_core::ops::{self, Keyed};
 
+pub mod viewer;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// The runtime answered with an error.
@@ -32,6 +34,9 @@ pub enum ClientError {
     Decode(String),
     #[error("no operation {0} in API v1")]
     UnknownOperation(String),
+    /// Nothing was sent: the client lacks what the request needs.
+    #[error("not ready: {0}")]
+    NotReady(&'static str),
 }
 
 impl ClientError {
@@ -435,6 +440,27 @@ impl Client {
     pub async fn start_stream(&self, s: &SessionId, max_fps: u8) -> Result<StreamTicket> {
         self.s("start_stream", s, Some(json!({"max_fps": max_fps})))
             .await
+    }
+
+    pub async fn pointer(
+        &self,
+        s: &SessionId,
+        epoch: Epoch,
+        viewport_revision: u64,
+        seq: u64,
+        events: Vec<PointerEvent>,
+    ) -> Result<InputAccepted> {
+        self.s(
+            "send_pointer_input",
+            s,
+            Some(json!({
+                "epoch": epoch,
+                "viewport_revision": viewport_revision,
+                "seq": seq,
+                "events": events,
+            })),
+        )
+        .await
     }
 
     pub async fn keyboard(
