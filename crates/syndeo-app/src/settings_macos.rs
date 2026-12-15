@@ -47,6 +47,14 @@ pub fn search() -> Search {
     Search::from_setting(stored.map(|id| id.to_string()).as_deref())
 }
 
+/// The engine chosen in Settings that Syndeo no longer offers, by name, when
+/// that is what is stored.
+pub fn withdrawn() -> Option<&'static str> {
+    let stored =
+        NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str(SEARCH_KEY));
+    Search::withdrawn(stored.map(|id| id.to_string()).as_deref())
+}
+
 /// How long the proxy has to say it cleared its cache.
 const PROXY_CLEAR: Duration = Duration::from_secs(30);
 

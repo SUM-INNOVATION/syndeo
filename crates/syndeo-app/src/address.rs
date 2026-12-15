@@ -23,39 +23,44 @@ pub enum Typed {
 /// and only then: Syndeo suggests nothing as you type, fetches nothing ahead
 /// and checks nothing with the search engine, so it hears of a search only
 /// when it is made.
+///
+/// Off is the choice until someone makes another. The project's dependency
+/// policy allows no Google service, and Microsoft's only with an approved
+/// exception. No engine offered here is cleared under it: DuckDuckGo's own
+/// help pages say its results come largely from Microsoft's Bing and most of
+/// its ads through Microsoft's ad network, and Brave Search shows answers
+/// from language models it does not name. Each is there for whoever chooses
+/// it. Google, Bing, and Startpage, which sends searches on to Google and
+/// Bing, were offered until 0.3.0 and are not now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
     DuckDuckGo,
-    Startpage,
     Brave,
-    Google,
-    Bing,
     /// Syndeo does not search: words are refused, and sent nowhere.
     Off,
 }
 
 impl Search {
     /// Every choice, in the order Settings offers them.
-    pub const ALL: [Search; 6] = [
-        Search::DuckDuckGo,
-        Search::Startpage,
-        Search::Brave,
-        Search::Google,
-        Search::Bing,
-        Search::Off,
-    ];
+    pub const ALL: [Search; 3] = [Search::DuckDuckGo, Search::Brave, Search::Off];
 
-    /// The choice before anyone makes one.
-    pub const DEFAULT: Search = Search::DuckDuckGo;
+    /// The choice before anyone makes one: no engine is cleared, so none is
+    /// chosen for anybody.
+    pub const DEFAULT: Search = Search::Off;
+
+    /// Engines offered until 0.3.0 and no longer, by stored id, with their
+    /// names, so that a person who chose one is told why search is off.
+    const WITHDRAWN: [(&'static str, &'static str); 3] = [
+        ("google", "Google"),
+        ("bing", "Bing"),
+        ("startpage", "Startpage"),
+    ];
 
     /// How the choice is stored.
     pub fn id(self) -> &'static str {
         match self {
             Search::DuckDuckGo => "duckduckgo",
-            Search::Startpage => "startpage",
             Search::Brave => "brave",
-            Search::Google => "google",
-            Search::Bing => "bing",
             Search::Off => "off",
         }
     }
@@ -64,17 +69,16 @@ impl Search {
     pub fn title(self) -> &'static str {
         match self {
             Search::DuckDuckGo => "DuckDuckGo",
-            Search::Startpage => "Startpage",
             Search::Brave => "Brave Search",
-            Search::Google => "Google",
-            Search::Bing => "Bing",
             Search::Off => "Off — Syndeo does not search",
         }
     }
 
     /// The choice as stored: nothing stored is the default, and anything
     /// Syndeo does not know is Off, so that what was typed is never sent to
-    /// a search engine nobody chose.
+    /// a search engine nobody chose. That includes an engine offered until
+    /// 0.3.0: whoever chose one finds search off, is told why, and chooses
+    /// again. Their searches are never moved to another engine.
     pub fn from_setting(stored: Option<&str>) -> Search {
         match stored {
             None => Search::DEFAULT,
@@ -85,15 +89,22 @@ impl Search {
         }
     }
 
+    /// The name of the engine a person chose that Syndeo no longer offers,
+    /// when that is what is stored.
+    pub fn withdrawn(stored: Option<&str>) -> Option<&'static str> {
+        let stored = stored?;
+        Search::WITHDRAWN
+            .into_iter()
+            .find(|(id, _)| *id == stored)
+            .map(|(_, name)| name)
+    }
+
     /// The engine's fixed search address, always https, and the name of the
     /// field the words go in.
     fn template(self) -> Option<(&'static str, &'static str)> {
         match self {
             Search::DuckDuckGo => Some(("https://duckduckgo.com/", "q")),
-            Search::Startpage => Some(("https://www.startpage.com/do/search", "q")),
             Search::Brave => Some(("https://search.brave.com/search", "q")),
-            Search::Google => Some(("https://www.google.com/search", "q")),
-            Search::Bing => Some(("https://www.bing.com/search", "q")),
             Search::Off => None,
         }
     }
@@ -306,8 +317,9 @@ pub fn interpret(input: &str, search: Search) -> Typed {
         Some(url) => Typed::Search(url),
         None => Typed::Refused(format!(
             "{text} is not a web address. Search is off, so Syndeo does not search, and what \
-             you typed was not sent anywhere. To search from here, choose a search engine in \
-             Settings."
+             you typed was not sent anywhere. Google, Bing and Startpage are no longer offered; \
+             if one of them was chosen, searches were not moved to another engine. To search \
+             from here, choose a search engine in Settings."
         )),
     }
 }
@@ -693,6 +705,7 @@ mod tests {
         assert!(refused("bread").contains("does not search"));
         assert!(refused("example.").contains("does not search"));
         assert!(refused("bread").contains("Settings"));
+        assert!(refused("bread").contains("were not moved to another engine"));
         assert_eq!(interpret("   ", Search::DuckDuckGo), Typed::Empty);
     }
 
@@ -703,8 +716,8 @@ mod tests {
             "https://duckduckgo.com/?q=how+to+bake+bread"
         );
         assert_eq!(
-            searched("bread", Search::Google).as_str(),
-            "https://www.google.com/search?q=bread"
+            searched("bread", Search::Brave).as_str(),
+            "https://search.brave.com/search?q=bread"
         );
         // What is not a host is a search, not a guess at one.
         for input in [
@@ -725,18 +738,9 @@ mod tests {
         let expected = [
             (Search::DuckDuckGo, "https://duckduckgo.com/?q=syndeo+test"),
             (
-                Search::Startpage,
-                "https://www.startpage.com/do/search?q=syndeo+test",
-            ),
-            (
                 Search::Brave,
                 "https://search.brave.com/search?q=syndeo+test",
             ),
-            (
-                Search::Google,
-                "https://www.google.com/search?q=syndeo+test",
-            ),
-            (Search::Bing, "https://www.bing.com/search?q=syndeo+test"),
         ];
         for (search, url) in expected {
             assert_eq!(search.url(words).unwrap().as_str(), url, "{search:?}");
@@ -789,14 +793,32 @@ mod tests {
 
     #[test]
     fn the_stored_choice_is_read_strictly() {
-        assert_eq!(Search::from_setting(None), Search::DuckDuckGo);
+        // Nobody chose: no engine is chosen for them.
+        assert_eq!(Search::from_setting(None), Search::Off);
+        assert_eq!(Search::DEFAULT, Search::Off);
         for search in Search::ALL {
             assert_eq!(Search::from_setting(Some(search.id())), search);
+            assert_eq!(Search::withdrawn(Some(search.id())), None);
         }
+        // Offered until 0.3.0, and no longer: Off, and named, never another
+        // engine.
+        for (stored, name) in [
+            ("google", "Google"),
+            ("bing", "Bing"),
+            ("startpage", "Startpage"),
+        ] {
+            assert_eq!(Search::from_setting(Some(stored)), Search::Off, "{stored}");
+            assert_eq!(Search::withdrawn(Some(stored)), Some(name), "{stored}");
+        }
+        assert_eq!(Search::withdrawn(None), None);
+        assert_eq!(Search::withdrawn(Some("Startpage")), None);
         for unknown in [
             "",
             "DuckDuckGo",
             "yahoo",
+            "google",
+            "bing",
+            "startpage",
             "duckduckgo ",
             "https://evil.example/?q=",
         ] {

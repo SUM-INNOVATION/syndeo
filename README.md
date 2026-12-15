@@ -285,12 +285,37 @@ CI measured that, with the sidebar hidden, no route was left in the window.
 ### Searching
 
 Syndeo > Settings… (⌘,) chooses where words typed in the address field or
-the command bar go: DuckDuckGo (the default), Startpage, Brave Search,
-Google, Bing, or Off. They are sent when you press Return, and only then.
+the command bar go: DuckDuckGo, Brave Search, or Off, which is the default.
+They are sent when you press Return, and only then.
 Nothing is sent while you type: the address field suggests nothing, and the
 command bar's suggestions are your own open tabs and favorites, on this Mac
 (above). With search Off, words are sent nowhere, and the window says so. A
 choice applies at once, in every window.
+
+Search is Off until you choose an engine, because none of those offered is
+cleared under the project's dependency policy, which allows no Google
+service and Microsoft's only with an approved exception:
+
+- DuckDuckGo's own help pages say its traditional results come largely from
+  Microsoft's Bing
+  ([sources](https://duckduckgo.com/duckduckgo-help-pages/results/sources)),
+  and that most of its ads go through Microsoft's ad network
+  ([how DuckDuckGo makes money](https://duckduckgo.com/duckduckgo-help-pages/company/how-duckduckgo-makes-money)).
+  No exception is approved.
+- Brave Search serves its web, image and video results from its own index
+  ([2023](https://brave.com/blog/search-independence/)), but by default
+  answers question-like searches with AI
+  ([2024](https://brave.com/blog/answer-with-ai/)), built with "open source
+  LLMs" it does not name ([help](https://search.brave.com/help/ai)), so what
+  is behind those answers cannot be checked.
+
+Each is there for whoever chooses it, knowing that. Google, Bing and
+Startpage, which sends searches on to Google and Bing
+([Startpage](https://support.startpage.com/hc/en-us/articles/4522435533844-What-is-the-relationship-between-Startpage-and-your-search-partners-like-Google-and-Microsoft-Bing)),
+were offered until 0.3.0 and are no longer. If you had chosen one, search
+is Off, the start page says which you had chosen and that it is no longer
+offered, and you choose again: your searches are not moved to another
+engine.
 
 ### Clear Browsing Data
 
