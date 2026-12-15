@@ -10,9 +10,11 @@
 # No secrets and no environment: this runs on pull requests.
 name: runtime-linux
 
-# Both triggers watch the same paths (keep the two lists identical): the runtime's crates, what they
-# build from (the workspace manifest and lock file), this workflow and its
-# scripts.
+# Both triggers watch the same paths: the runtime's crates and every
+# workspace crate they build from, the workspace manifest and lock file, this
+# workflow and its scripts, and syndeo-net, which re-exports the runtime's
+# address classifier. ci/runtime/check-triggers.py fails the job if the two
+# lists differ or miss any of these.
 on:
   pull_request:
     paths:
@@ -20,6 +22,7 @@ on:
       - "crates/syndeo-runtime-core/**"
       - "crates/syndeo-runtime-client/**"
       - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
       - "ci/runtime/**"
       - ".github/workflows/runtime-linux.yml"
       - "Cargo.toml"
@@ -31,6 +34,7 @@ on:
       - "crates/syndeo-runtime-core/**"
       - "crates/syndeo-runtime-client/**"
       - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
       - "ci/runtime/**"
       - ".github/workflows/runtime-linux.yml"
       - "Cargo.toml"
@@ -60,8 +64,13 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - run: python3 -I ci/runtime/check-triggers.py
       - run: cargo clippy -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --all-targets --locked -- -D warnings
+      - run: cargo clippy -p syndeo-runtime --features fault-injection --all-targets --locked -- -D warnings
       - run: cargo test -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --locked
+      # Storage faults at each stage of a durable write; only a test build
+      # has the hooks.
+      - run: cargo test -p syndeo-runtime --features fault-injection --test persistence_faults --locked
 
   reproducible:
     name: reproducible build
