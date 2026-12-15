@@ -224,7 +224,7 @@ mod imp {
     fn send_fds(sock: RawFd, fds: &[RawFd]) -> io::Result<()> {
         let bytes = std::mem::size_of_val(fds);
         let mut control = [0u64; CONTROL_WORDS];
-        let mut byte = [b'n'];
+        let mut byte = *b"n";
         // SAFETY: the message and its control data point into the buffers
         // above, which outlive the call; CMSG_SPACE(bytes) fits in them.
         unsafe {
