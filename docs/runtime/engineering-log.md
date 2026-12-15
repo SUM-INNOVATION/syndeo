@@ -472,3 +472,30 @@ The four limits left open above, in the order the owner set.
   | a tenant's creations in flight not counted | `racing_creations_never_pass_a_tenant_quota` |
   | operator quotas ignored | `a_tenant_at_its_quota_is_refused_and_another_is_not` |
   | no egress cap | `egress::tests::the_proxy_holds_no_more_connections_than_its_limit` |
+
+## 2026-12-14, later: vendor follow-ups and the TLS assessment
+
+- **Four draft PRs against main**, none merged:
+  - #93 removes Google Public DNS.
+  - #94 removes Google, Bing and Startpage from search, and makes search
+    Off until someone chooses. DuckDuckGo is not cleared: its own pages say
+    its results come largely from Bing and most of its ads go through
+    Microsoft's ad network. Brave Search's default AI answers come from
+    models it does not name.
+  - #95 removes Google hosts from tests and release checks. The HTTP/2
+    probe was kept, measured and made explicit.
+  - #96 rewrites the README's Chrome and YouTube instructions.
+
+  None of them makes Syndeo free of Google or Microsoft.
+- **`ring` gets no exception.** `docs/tls-provider-assessment.md` reads
+  six candidates at pinned versions. None is cleared as it stands. The
+  closest is OpenSSL 3.5 LTS built without its BoringSSL-derived X25519,
+  Ed25519, ML-KEM and ML-DSA code, used through rustls-openssl. The other
+  costs are a patched hickory and our own quinn glue. Each option needs an
+  owner decision, listed there.
+- **New open items from that reading:**
+  - curve25519-dalek, used for Ed25519 by the keystore, marks portions as
+    derived from Go's ed25519.
+  - simd-adler32, used by `syndeo-ui`'s PNG decoding, says its aarch64 NEON
+    code is converted from Chromium's zlib. It ships in the macOS package.
+    The runtime does not use it.
