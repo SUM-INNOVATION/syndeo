@@ -1238,9 +1238,10 @@ fn trust_in_login_keychain(certificate: &std::path::Path) -> anyhow::Result<()> 
 /// forwarding them is a bug in any proxy. Over HTTP/2 it is not merely untidy:
 /// RFC 9113 section 8.2.2 makes `Connection`, `Keep-Alive`, `Proxy-Connection`,
 /// `Transfer-Encoding` and `Upgrade` illegal in a request, and a strict server
-/// answers with a stream error instead of a page. Google does; GitHub does not,
-/// which is why this presented for a long time as "Google is special" rather
-/// than as a bug on this side.
+/// answers with a stream error instead of a page. Google's servers did when this
+/// was found and GitHub's then did not, which is why it presented for a long
+/// time as "Google is special" rather than as a bug on this side. (GitHub,
+/// Wikipedia and Debian were all measured to be strict on 2026-12-14.)
 ///
 /// `Host` goes too. HTTP/2 carries the authority in `:authority` and hyper sets
 /// it from the URI, so a forwarded `Host` is a second copy of the same fact and

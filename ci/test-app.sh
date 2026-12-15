@@ -2558,7 +2558,7 @@ realtime() {
   must "$(rt_rtc_around "$seen" && echo yes)" \
     "WebRTC goes around Syndeo: this Mac's STUN server had Binding requests, none from syndeo-proxy" "the STUN server had: $seen"
   must "$([ -n "$before" ] && [ "$before" = "$COUNTED" ] && echo yes)" "WebRTC goes around Syndeo: the proxy's count did not move" "$before before, $COUNTED after"
-  rt_record "WebRTC, from a page on this Mac's loopback; STUN at ${lan:-no LAN address}:$P, 127.0.0.1:$P and stun.l.google.com:19302" \
+  rt_record "WebRTC, from a page on this Mac's loopback; STUN at ${lan:-no LAN address}:$P and 127.0.0.1:$P" \
     "the page: ${said:-nothing}" "this Mac's STUN server: $seen" "the proxy's count: $before before, $COUNTED after"
 
   stopped realtime

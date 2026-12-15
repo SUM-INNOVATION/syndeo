@@ -11,8 +11,8 @@
 #
 #   - cache statistics vanished when the network process was killed rather than
 #     asked to stop, so a hit was served and never recorded
-#   - the proxy forwarded connection headers into HTTP/2 and every Google host
-#     answered 502
+#   - the proxy forwarded connection headers into HTTP/2, and every strict
+#     HTTP/2 server (Google's hosts, where it was found) answered 502
 #   - binaries were installed into separate directories and could not find each
 #     other
 #   - the headline renderer, syndeo-webkit, was in the tarball and never
@@ -377,17 +377,44 @@ check_runtime() {
   proxy_pid=$!
   sleep 4
   CA="$HOME_DIR/proxy/syndeo-ca.pem"
-  for host in https://www.google.com/ https://www.youtube.com/ https://github.com/; do
+  # Google's hosts, where the connection-header bug was found, are no longer
+  # probed. These three answer over HTTP/2 and, measured on 2026-12-14 with a
+  # hand-made HTTP/2 request, reset a stream that carries Connection,
+  # Keep-Alive or Proxy-Connection with PROTOCOL_ERROR: the strictness that
+  # made forwarded connection headers a 502. Each is asked as curl asks, and
+  # again over HTTP/1.1 with the connection headers a browser sends, which the
+  # proxy must not pass on; and the proxy's log must show each was fetched
+  # from its origin over h2.
+  #
+  # On its own this does not catch forwardable() forwarding those headers
+  # again: hyper's HTTP/2 client strips them too, and these sites accept a
+  # Host that matches :authority, so a proxy that forwarded every header was
+  # measured to get 200 from all three. forwardable()'s unit test, and the
+  # WebSocket tunnel test, are what fail then.
+  HOSTS="https://www.wikipedia.org/ https://www.debian.org/ https://github.com/"
+  for host in $HOSTS; do
     code=$(curl -s --cacert "$CA" -x http://127.0.0.1:8899 -o /dev/null --max-time 30 -w '%{http_code}' "$host" 2>/dev/null)
-    if [ "$code" = "200" ]; then
-      ok "proxy serves $host"
+    shaped=$(curl -s --http1.1 --cacert "$CA" -x http://127.0.0.1:8899 -o /dev/null --max-time 30 -w '%{http_code}' \
+      -H 'Connection: keep-alive, X-Hop' -H 'Keep-Alive: timeout=5' -H 'Proxy-Connection: keep-alive' -H 'X-Hop: 1' \
+      "$host" 2>/dev/null)
+    if [ "$code" = "200" ] && [ "$shaped" = "200" ]; then
+      ok "proxy serves $host, and again with a browser's connection headers"
     else
-      bad "proxy $host" "HTTP ${code:-no answer}"
+      bad "proxy $host" "HTTP ${code:-no answer}; with connection headers, HTTP ${shaped:-no answer}"
     fi
   done
   kill "$proxy_pid" 2>/dev/null
   # Reaped here, so the shell does not report the kill it was asked for.
   wait "$proxy_pid" 2>/dev/null
+  # One line per request: "origin  h2  200  ...  <url>", coloured.
+  fetched=$(perl -pe 's/\e\[[0-9;]*m//g' "$WORK/proxy.log" 2>/dev/null)
+  for host in $HOSTS; do
+    if grep -qE " origin +h2 +200 .* ${host}\$" <<<"$fetched"; then
+      ok "the proxy fetched $host from its origin over HTTP/2"
+    else
+      bad "proxy $host over HTTP/2" "no h2 200 from the origin in its log"
+    fi
+  done
 
   note "privacy defaults"
   if out="$("$BIN/syndeo-net" --help 2>&1)" && grep -q 'doh:cloudflare' <<<"$out"; then
