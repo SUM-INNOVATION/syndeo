@@ -5,8 +5,9 @@ Status, 2026-12-14:
   viewer's own behaviour in the Rust client (`syndeo-runtime-client`,
   `viewer.rs`).
 - **Not tested with any browser.** None is permitted (ADR 0005).
-- **No user interface yet.** The Swift and Kotlin clients are to carry the
-  same behaviour, and a person-facing view, on top of it.
+- **No user interface yet.** The Swift client (`clients/swift`) has the
+  streams and input this is built on, but not yet this behaviour; it and a
+  person-facing view are next. The Kotlin client is not started.
 
 ## What it is
 

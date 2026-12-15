@@ -36,6 +36,6 @@ in CI.
 | Client | Status | Transport notes |
 |---|---|---|
 | Rust `syndeo-runtime-client` | implemented; used by all contract tests | rustls + platform verifier (or a given CA); streams on dedicated connections |
-| Swift | planned | `URLSession` + `bytes(for:)` for SSE; a dedicated session for streams |
-| Kotlin | planned | OkHttp + okhttp-sse; a dedicated client for streams |
+| Swift `clients/swift` | implemented; tested on macOS against the runtime with the mock engine; not run on iOS | `URLSession`; `bytes(for:)` for SSE on a session of its own with no per-host cap; a given CA as the only anchors, host name checked |
+| Kotlin | not started: its governance awaits a dependency-policy decision | (OkHttp + okhttp-sse were planned; a dedicated client for streams) |
 | Any HTTP client | supported by design | `integration.md` |

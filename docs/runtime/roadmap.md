@@ -15,7 +15,7 @@ browser.
 | 2 Remote interaction | live view over SSE; pointer, keyboard, touch and IME input; viewport revision fencing | runtime side implemented and contract-tested | ledger 06 browser-executed; frame rate and latency measured |
 | 3 Collaboration | control state machine; epochs; takeover; explicit return; private mode with revocation barrier | implemented; unit- and contract-tested | ledger 07–11 browser-executed |
 | 4 Persistence & optimization | persistent profiles; freeze and hibernate; restore after restart; crash restart policy; retention; durable deletion; resource accounting | runtime side implemented and contract-tested, including interrupted deletions; process accounting from `/proc` is engine-neutral | ledger 12–19 browser-executed; bench results in `benchmarks/` |
-| 5 Integration | Rust client; Swift and Kotlin clients; mock provider for integrators; an independent workflow demonstration | Rust implemented and used by every test; `--engine mock` available; Swift/Kotlin **planned** | a customer-style workflow run end to end against a real browser |
+| 5 Integration | Rust client; Swift and Kotlin clients; mock provider for integrators; an independent workflow demonstration | Rust implemented and used by every test; `--engine mock` available; Swift implemented and tested on macOS against the runtime (mock engine); Kotlin **not started** (dependency-policy decision) | a customer-style workflow run end to end against a real browser |
 | 6 Hardening | network namespace per session; OIDC or mTLS; rate limits; container image; third-party notices; scheduler and shared storage | planned | risk register items R-03, R-07, R-09, R-12 closed |
 
 ## The next steps, in order
@@ -42,7 +42,9 @@ browser.
      `--network-isolation namespace` and tested on Linux CI with a probe
      process. It closes T11a there. An engine must start its processes
      inside it;
-   - Swift and Kotlin clients.
+   - the Swift client (done: `clients/swift`; its viewer is next) and the
+     Kotlin client (not started: its governance awaits a decision under the
+     dependency policy).
 3. **Browser requirements stay blocked**, and are not replaced by mock
    tests. The viewer's browser half, compatibility, and anything that needs
    a real browser, wait for an engine.

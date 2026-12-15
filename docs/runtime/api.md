@@ -4,7 +4,7 @@ Status: **implemented in the contract crate, the server and the mock provider; n
 
 ## Conventions
 
-- Transport: HTTPS (HTTP/1.1 or HTTP/2), JSON bodies. Every path starts with `/v1/`. A breaking change gets `/v2/`; additions inside v1 bump the minor version reported by `capabilities`.
+- Transport: HTTPS (HTTP/1.1; the server offers no HTTP/2), JSON bodies. Every path starts with `/v1/`. A breaking change gets `/v2/`; additions inside v1 bump the minor version reported by `capabilities`.
 - Authentication: `Authorization: Bearer <token>` (RFC 6750). Tokens are opaque; the server stores only their SHA-256 and resolves tenant, application, actor kind, actor id, scopes, session restriction and expiry from its own records. A request body or header never names a tenant.
 - Every response that concerns a session carries `Syndeo-Control-Epoch`.
 - Input-bearing requests carry the `epoch` the caller acted on, in the body.

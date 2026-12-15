@@ -83,6 +83,7 @@ Status as of 2026-12-14. Where a decision is pending, the item stays open.
 | `windows`, `windows-sys` and related crates | Microsoft's projects | Windows API bindings in cross-platform crates | `Cargo.lock` only: compiled for no supported target | none needed while Windows is not a target | lock-only; owner decision |
 | Rust toolchain, crates.io, LLVM | independent foundations with vendor members and contributors | compiler and registry | everything | none practical | recorded; no exception assumed |
 | WebKit in macOS (`WKWebView`) | Apple's operating-system component, reported to include components that originated at Google (not verified here) | the desktop app's engine | Syndeo.app | none on macOS without another engine | recorded; owner decision |
+| Kotlin (language, compiler, standard library) | developed by JetBrains; governed by the Kotlin Foundation, whose founding members are JetBrains and Google. Google holds 2 of its 7 board seats and 1 of the 3 Language Committee seats; Meta is a Gold member with a board seat (kotlinfoundation.org, 2026-12-14) | the planned Kotlin client of the runtime | not added | a JVM client in Java on the JDK's own HTTP client, or Kotlin if cleared | **not added**: a project a prohibited vendor co-governs, not one that merely contains its contributions; awaiting a decision |
 
 The server runtime's engine is chosen under this policy
 (`docs/runtime/adr/0005-linux-engine-reassessment.md`). No engine is

@@ -595,3 +595,79 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
   - The default stays `none`, since the mock opens no connections.
   - Unix sockets on the filesystem are not separated by network
     namespaces; the engine's sandbox must cover them (R-03).
+
+## 2026-12-14, later: the Swift client
+
+- **What.** `clients/swift`, a Swift package for macOS 13+ and iOS 16+. It
+  uses only Foundation and Security, and has no third-party dependencies.
+  - Every operation and error code is in `Generated.swift`, rendered from
+    the server's tables. `the_swift_client_carries_the_tables` fails when
+    they differ.
+  - Typed helpers cover sessions, actor tokens, navigation, observation,
+    input, control and streams. The client generates idempotency keys,
+    keeps errors' `retry`, `detail` and `Retry-After`, reads the epoch from
+    every answer, and parses server-sent events as the WHATWG specification
+    does.
+- **How it is tested.** `tests/swift_client.rs` starts the runtime binary
+  with the mock engine and a certificate a test CA issued. It runs
+  `swift test` with the runtime's address, that CA, another CA and both
+  tenants' tokens, and fails if the live suite was skipped. The live tests:
+  - the mock names itself and says it is unsandboxed;
+  - a server certificate from another CA is refused, and so is one the
+    system does not trust;
+  - a name the certificate does not carry is refused, though its CA is
+    trusted;
+  - one key creates one session, a changed body under it is
+    `idempotency_key_reused`, and another tenant gets `not_found`;
+  - an agent acts at its epoch; after a person's takeover its input is
+    `stale_epoch`, then `not_controller`; the application cannot preempt
+    the person; answers carry the new epoch;
+  - in private mode the agent and the application get
+    `observation_revoked`, and the person still reads the page;
+  - a person's 8 streams (a session's limit) all show frames at once.
+    20 requests are answered meanwhile. A control event follows a
+    takeover, the person's pointer shows in a later frame, and input out
+    of order is refused.
+- **Found on the way:**
+  - **Trust on streams.** Streaming tasks (`bytes(for:)`) put the
+    server-trust challenge to the task-level delegate method. With only the
+    session-level one, the stream fell back to the system's trust and was
+    refused (-1202) while requests passed. The client now answers both.
+  - **A stream cap.** The runtime speaks HTTP/1.1, so each stream holds a
+    connection. URLSession's usual cap of 6 a host would have held a
+    seventh stream back until another ended. The stream session's cap is
+    raised.
+  - **Certificates.** Apple's TLS policy refuses certificates valid for as
+    long as rcgen's defaults (to the year 4096). The harness issues a
+    30-day certificate with the serverAuth usage from a CA of its own.
+  - **A documentation error.** `api.md` said the transport was "HTTP/1.1 or
+    HTTP/2"; the server offers only HTTP/1.1, and now says so.
+- **Mutation check.** In a disposable copy with its own target directory,
+  each mutant was built and run through `swift_client.rs`. The unmutated
+  copy passed, and afterwards the real tree's sources matched the copy
+  byte for byte.
+
+  | Mutant | Caught by |
+  |---|---|
+  | trust evaluation skipped | other CA refused; host name refused |
+  | host name not checked | host name refused |
+  | no task-level trust handler | the stream test |
+  | no idempotency key sent | takeover, private mode, stream tests |
+  | epoch not read | takeover |
+  | streams on the request session | the stream test |
+  | stream session capped at 6 | the stream test |
+  | events never dispatched | the parser's unit tests; the stream test |
+
+  Not covered: trusting the system's roots as well as the given CA. The
+  test CA is in no system store, so nothing here can tell the difference.
+- **Not done:**
+  - a viewer like `viewer.rs`: reconnection, input order, takeover;
+  - any run on iOS;
+  - a person-facing view.
+- **Kotlin, not started.** The Kotlin Foundation's own pages
+  (kotlinfoundation.org, read 2026-12-14) list Google as a founding member
+  beside JetBrains. Google holds 2 of the 7 board seats, and the board
+  appoints the Lead Language Designer and the Language Committee. That
+  makes Kotlin a project a prohibited vendor co-governs, not one that
+  merely contains its contributions. It is recorded in
+  `dependency-policy.md` and awaits a decision.

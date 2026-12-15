@@ -7,8 +7,15 @@ code.
 Client status:
 - **Rust** (`syndeo-runtime-client`): implemented, and used by every
   contract test.
-- **Swift** and **Kotlin**: **planned**. This page is the specification
-  they implement. It contains no unverified Swift or Kotlin code.
+- **Swift** (`clients/swift`, macOS 13+ and iOS 16+): implemented. It is
+  tested on macOS against the runtime binary serving the mock engine
+  (`tests/swift_client.rs`). It has not run on iOS, and has no viewer yet.
+- **Kotlin**: **not started**. Its governance (the Kotlin Foundation, of
+  which Google is a founding member) awaits a decision under the dependency
+  policy.
+
+This page is the specification the clients implement. It contains no
+unverified Swift or Kotlin code.
 
 ## The shape of an integration
 
@@ -62,9 +69,12 @@ application:  complete_session / delete_session
      runs stalled. The fix was a separate client with no idle pooling,
      used only for streams. After it, 0 stalls in 400 runs
      (`engineering-log.md`).
-   - **Swift:** use a dedicated `URLSession` (or a dedicated
-     `URLSessionConfiguration` with `httpMaximumConnectionsPerHost`
-     headroom) for `bytes(for:)` streams.
+   - **Swift:** use a dedicated `URLSession` for `bytes(for:)` streams,
+     and raise its `httpMaximumConnectionsPerHost`. The runtime speaks
+     HTTP/1.1, so each stream holds a connection, and URLSession's usual
+     cap of 6 a host holds a seventh stream back until another ends.
+     `clients/swift` does both, and its tests open 8 streams with
+     requests running alongside.
    - **Kotlin/OkHttp:** use a separate `OkHttpClient` with its own
      `ConnectionPool` for EventSource streams, or the `okhttp-sse`
      factory with a dedicated client.
