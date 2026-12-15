@@ -47,7 +47,7 @@ pub struct Cli {
     /// Where cache, keys and sockets live.
     #[arg(long)]
     pub home: Option<PathBuf>,
-    /// system | dot:cloudflare | doh:cloudflare | doh:google | doh:quad9
+    /// system | dot:cloudflare | doh:cloudflare | dot:quad9 | doh:quad9
     #[arg(long, default_value = "doh:cloudflare")]
     pub dns: String,
     /// Scroll this many times on its own, report how long each frame took, and

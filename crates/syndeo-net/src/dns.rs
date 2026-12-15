@@ -4,9 +4,7 @@
 //! alone an address.
 
 use crate::error::{NetError, Result};
-use hickory_resolver::config::{
-    ResolveHosts, ResolverConfig, ServerGroup, CLOUDFLARE, GOOGLE, QUAD9,
-};
+use hickory_resolver::config::{ResolveHosts, ResolverConfig, ServerGroup, CLOUDFLARE, QUAD9};
 use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::TokioResolver;
 use hyper_util::client::legacy::connect::dns::Name;
@@ -25,10 +23,11 @@ pub enum DnsMode {
     Https(Resolver),
 }
 
+/// The public resolvers on offer. Google Public DNS was one until 0.3.0; the
+/// project's dependency policy does not allow Google services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resolver {
     Cloudflare,
-    Google,
     Quad9,
 }
 
@@ -39,7 +38,6 @@ impl Resolver {
     fn group(self) -> ServerGroup<'static> {
         match self {
             Resolver::Cloudflare => CLOUDFLARE,
-            Resolver::Google => GOOGLE,
             Resolver::Quad9 => QUAD9,
         }
     }
@@ -55,8 +53,14 @@ impl std::str::FromStr for DnsMode {
         };
         let resolver = match provider.to_ascii_lowercase().as_str() {
             "cloudflare" => Resolver::Cloudflare,
-            "google" => Resolver::Google,
             "quad9" => Resolver::Quad9,
+            // Offered until 0.3.0. Refused by name, rather than quietly
+            // replaced, so whoever passes it chooses what to use instead.
+            "google" => {
+                return Err("Google Public DNS is no longer offered; \
+                            use doh:cloudflare, doh:quad9 or system"
+                    .to_string())
+            }
             other => return Err(format!("unknown resolver {other}")),
         };
         match mode.to_ascii_lowercase().as_str() {
@@ -76,10 +80,11 @@ pub struct Dns {
 
 impl Dns {
     pub fn new(mode: &DnsMode) -> Result<Self> {
-        // The system configuration is read where there is one to read, and a
-        // machine whose resolv.conf is missing or unparseable still resolves,
-        // through hickory's defaults, rather than failing to start the network
-        // process at all.
+        // The system configuration is read where there is one to read. On a
+        // machine whose resolv.conf is missing or unparseable, the network
+        // process still starts, with a resolver that has no name servers:
+        // hickory's default configuration names none, so lookups fail with
+        // an error instead of going to a resolver nobody chose.
         let mut builder = match mode {
             DnsMode::System => TokioResolver::builder_tokio().unwrap_or_else(|_| {
                 TokioResolver::builder_with_config(
@@ -149,5 +154,28 @@ impl tower_service::Service<Name> for Dns {
             let addrs: Vec<SocketAddr> = response.iter().map(|ip| SocketAddr::new(ip, 0)).collect();
             Ok(Addrs(addrs.into_iter()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_offered_resolver_parses_and_google_is_refused_by_name() {
+        for (text, mode) in [
+            ("system", DnsMode::System),
+            ("doh:cloudflare", DnsMode::Https(Resolver::Cloudflare)),
+            ("doh:quad9", DnsMode::Https(Resolver::Quad9)),
+            ("dot:cloudflare", DnsMode::Tls(Resolver::Cloudflare)),
+            ("dot:quad9", DnsMode::Tls(Resolver::Quad9)),
+        ] {
+            assert_eq!(text.parse::<DnsMode>(), Ok(mode), "{text}");
+        }
+        for text in ["doh:google", "dot:google", "DoH:Google", "https:google"] {
+            let refused = text.parse::<DnsMode>().unwrap_err();
+            assert!(refused.contains("no longer offered"), "{text}: {refused}");
+        }
+        assert!("doh:nobody".parse::<DnsMode>().is_err());
     }
 }

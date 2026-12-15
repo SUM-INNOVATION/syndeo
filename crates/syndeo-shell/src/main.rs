@@ -31,7 +31,7 @@ struct Cli {
     /// Where cache, keys and sockets live.
     #[arg(long, global = true)]
     home: Option<PathBuf>,
-    /// system | dot:cloudflare | doh:cloudflare | doh:google | doh:quad9
+    /// system | dot:cloudflare | doh:cloudflare | dot:quad9 | doh:quad9
     #[arg(long, global = true, default_value = "doh:cloudflare")]
     dns: String,
     /// Join the peer swarm. Repeat with a multiaddress to dial a bootstrap peer.

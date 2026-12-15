@@ -1426,11 +1426,13 @@ So a site can tell that a request came through Syndeo's proxy.
 
 **DNS goes over HTTPS by default.** The system resolver sees every hostname you
 visit, in plaintext, and hands it to whoever runs it. The default is
-`doh:cloudflare`; `--dns doh:google`, `doh:quad9` and `dot:cloudflare` are
+`doh:cloudflare`; `--dns doh:quad9`, `dot:cloudflare` and `dot:quad9` are
 there, and `--dns system` goes back to the resolver the machine is configured
-with. Two honest costs: it points your lookups at one operator instead of your
-ISP, which is a different trust rather than none; and it breaks captive portals
-and split-horizon corporate DNS until you pass `--dns system`.
+with. Google Public DNS, offered until 0.3.0, is not: the project's dependency
+policy does not allow Google services, and `--dns doh:google` is refused with a
+message saying so. Two honest costs: it points your lookups at one operator
+instead of your ISP, which is a different trust rather than none; and it breaks
+captive portals and split-horizon corporate DNS until you pass `--dns system`.
 
 **Nothing is reported anywhere.** No telemetry, no analytics, no crash
 reporting, no update ping. Nothing in this tree sends anything anywhere except
