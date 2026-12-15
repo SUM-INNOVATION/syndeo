@@ -79,6 +79,7 @@ Founder decisions are marked.
 | Revoked token mid-operation | `cancellation_and_revocation_stop_the_agent` | contract |
 | Cancellation mid-input | `cancellation_stops_typing_between_keystrokes` | requirement-written (blocked) |
 | Duplicate or replayed request; key reuse with another body | `consequential_requests_are_idempotent` | contract |
+| Storage fault while recording state (write, flush, rename, directory flush), with restarts | `persistence_faults.rs` (test build with `fault-injection`): an admission that cannot be recorded never reaches the engine; an unrecorded result is `outcome_unknown` and never runs again; grants are refused and takeovers apply; a creation that cannot be recorded never appears; after a restart, an admission that may be on disk is unknown. Each rule was mutation-checked (7 mutants, all caught) | contract (mock; injected faults, not real disk failure) |
 | Crash during an operation | `a_restart_turns_running_requests_into_unknown_outcomes_for_good` (unit); runtime restart (contract); engine kill (requirement-written, blocked) | unit; contract; requirement-written (blocked) |
 | Connection drop of the holder | `a_dropped_connection_never_hands_over_control` | contract |
 | Cross-tenant access | `sessions_are_invisible_across_tenants` | contract |

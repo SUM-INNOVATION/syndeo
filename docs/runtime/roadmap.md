@@ -20,35 +20,49 @@ browser.
 
 ## The next steps, in order
 
-1. **The owner decides** the engine and the dependency-policy questions
-   (ADR 0005, R-01, R-02, R-19).
-2. **If option 1 is chosen (WPE WebKit):**
-   - Build it from source with WebGL, JPEG XL and AVIF off, in CI or on
-     authorized disposable Linux infrastructure.
-   - Write the per-session engine host and the WPE backend behind
-     `Engine`.
-   - Make the first run of `tests/browser.rs`.
-3. **Read the measurements.** Record them in `benchmarks/`, and size the
-   session cap and host shape from them (R-05).
-4. **Work that needs no engine continues meanwhile:**
+1. **The engine stays open.** The owner admits no exceptions for
+   components the dependency policy excludes. WPE WebKit and WebKitGTK are
+   therefore not permitted (ADR 0005), and Gecko is being assessed against
+   the same policy.
+2. **Work that needs no engine continues:**
    - Swift and Kotlin clients;
-   - OIDC;
+   - authorization boundaries, and resource and connection limits;
    - network namespace per session (R-03).
+3. **Browser requirements stay blocked**, and are not replaced by mock
+   tests. The human viewer, and anything that needs a real browser, waits
+   for an engine.
 
 ## Estimates
 
-These assume one engineer. They are not measured, and none starts before
-the owner's decision.
+**No schedule is accepted.** Each estimate assumes one engineer, and starts
+only once a permitted engine exists. They are not measured, and will be
+restated against measurements.
+
+The engine is assumed to offer all of these:
+- a headless mode;
+- an automation or embedding interface with script evaluation isolated from
+  the page, screenshots and trusted input injection;
+- a Linux sandbox that runs in CI.
+
+Where a candidate lacks one, the range below says what it costs.
+
+| Area | Scope | Estimate | Confidence | What moves it |
+|---|---|---|---|---|
+| First engine launch | obtain or build the engine from a permitted source, pinned and reproducible; start one per session under the runtime, headless, with the sandbox verified from `/proc`; load the synthetic site | 2–5 weeks | low | building from source with options the policy needs (large builds, CI caching); whether the sandbox's prerequisites (user namespaces, seccomp) are available on CI runners and in containers |
+| API integration | the `Engine`/`Page` interface on the real engine: navigation, tabs, observation and field read-back in an isolated world, click, type, select, check and upload, fenced between steps; crash detection; stable element references | 3–6 weeks | low to medium | how stable the engine's node identity is; how much of the automation surface is stable and documented |
+| Visualization and input | live frames with flow control; pointer, keyboard, touch and IME input with viewport fencing; **a minimal human viewer** (frames, input, control and private-mode states); frame rate and latency measured | 4–8 weeks | low | whether the engine exposes rendered frames (if it offers only screenshots, capture is polled and slower); IME and touch support; the viewer is new work in any case |
+| Isolation | a host per session; process-group and sandbox verification on real processes; a network namespace per session routed only through the egress proxy; a container image that keeps the sandbox on | 3–6 weeks | low | unprivileged user namespaces on the target hosts (Ubuntu's AppArmor restriction); how the engine's own processes (for example a network process) can be confined |
+| Hardening | crash and restart behaviour on the real engine; resource measurements and limits sized from them; API fuzzing; a security review; a rebuild pipeline for the engine's security releases; soak tests | 4–8 weeks | low | what the measurements show; the engine's security-release cadence |
+
+The areas overlap in part. Added up they are 16–33 weeks, which is not a
+schedule. The previous single figure (7–14 weeks) covered fewer areas,
+assumed a specific engine that is now excluded, and left out the viewer.
+
+Work that needs no engine:
 
 | Work | Estimate | Confidence |
 |---|---|---|
-| WPE WebKit built from source with the reduced options, pinned, in CI | 1–2 weeks, most of it build plumbing and build time | medium |
-| Per-session engine host and the WPE backend (navigation, isolated-world reads, injected input, live frames, snapshots, crash and process-group handling) | 3–6 weeks | low: no part has met the engine yet |
-| Confining the engine host from outside, since WebKit leaves its network process unsandboxed (namespaces, Landlock, seccomp around the host) | 1–2 weeks | low |
-| Accessibility tree through AT-SPI with no display | 1–2 weeks | low |
-| First green run of the blocked requirements, after the backend exists | 1–2 weeks of fixes | low |
-| Servo to production standard (option 3) | multiple quarters | very low: web-compatibility work can't be bounded in advance |
-| Network namespace per session (needs privileges or a container runtime) | 1–2 weeks | medium |
 | Swift and Kotlin clients (HTTP, JSON and SSE), tested against `--engine mock` | 1–2 weeks each | medium |
+| Network namespace per session, mock engine (needs privileges or a container runtime) | 1–2 weeks | medium |
 | OIDC resource-server validation | 1 week | medium |
-| Container image that keeps the sandbox on, and a CI test in it | 1–2 weeks (WebKit's sandbox needs user namespaces inside the container) | low |
+| Per-tenant session quotas, per-credential rate and connection limits | 1 week | medium |

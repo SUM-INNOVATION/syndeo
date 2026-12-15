@@ -12,8 +12,7 @@ removed the same day; see "Chromium removed" at the end.
 
 ### Baseline and decisions
 - `baseline.md` records the starting state, the twelve questions, the
-  infrastructure, and pre-existing findings. One finding was reported
-  privately, per `SECURITY.md`, and is not described here.
+  infrastructure, and pre-existing findings.
 - ADR 0001 chose the engine: Chromium over a CDP pipe, sandbox on and
   verified.
 
@@ -278,3 +277,69 @@ draft PR; no merge, deployment or release.
     screen was unlocked.
 - Runtime crates: core 31, runtime unit 13, contract (`api_mock.rs`) 11,
   reach 3. All pass.
+
+## 2026-12-14: review findings reconciled
+
+The founder's review reported four findings. They are reconciled here, and
+commit and push remain authorized for this branch only.
+
+### Persistence failures (finding 1): fixed
+- **Before.** `Session::persist` logged a failed write and carried on.
+  `execute` dispatched whether or not the admission record was on disk, and
+  a result that could not be written was still reported as done.
+  Directory flushes and deletion recovery, fixed earlier, address different
+  failure modes.
+- **Now.** ADR 0003, "When state cannot be recorded":
+  - An admission is written before dispatch, or the request is refused with
+    the new `state_not_durable` (retry: safe), and nothing reaches the
+    browser.
+  - A result that cannot be written is `outcome_unknown` and never runs
+    again.
+  - A session whose state cannot be written admits nothing that acts. Its
+    status says `state_durable: false`.
+  - Control changes that grant are written first, or refused. Changes that
+    take authority away apply at once, with `durable: false` in the
+    response.
+  - Keys for operations without a session (`create_session`) were held in
+    memory only, so a restart forgot them. They are now in
+    `state/idempotency.json`, written the same way.
+- **Found while testing.** A retried key whose outcome was unknown was
+  answered `state_not_durable` while storage was failing. That tells the
+  client nothing happened, about an action that may have. Keys already seen
+  are now answered from their record before storage is consulted.
+- **Tests.** `tests/persistence_faults.rs`: 5 contract tests. They inject
+  faults at the write, flush, rename and directory-flush stages, include
+  restarts, and check what the mock engine received from its action log.
+  - The fault hooks and the action log exist only with the
+    `fault-injection` feature. A release build has neither.
+  - 7 mutants, each removing one rule in a disposable copy, were all caught.
+    The unmutated copy passed, and the real worktree was byte-identical
+    afterwards.
+- **Not tested.** Real disk failure and power loss.
+
+### Lock file (finding 2): kept
+The two restored records are unchanged, and every check runs with
+`--locked`.
+
+### Workflow triggers (finding 3): fixed
+- Both lists now also watch `crates/syndeo-net/**`.
+- `ci/runtime/check-triggers.py` runs first in the ARM64 job. It fails if:
+  - the two lists differ;
+  - they miss any workspace crate the runtime builds from (from
+    `cargo metadata`), the manifest, the lock file, `ci/runtime/**` or the
+    workflow;
+  - `syndeo-net/src/reach.rs` stops being only the re-export, so a second
+    classifier would exist.
+- Four mutants of the workflow and of `reach.rs` were all caught.
+- The ARM64 job also runs clippy and the fault tests with `fault-injection`.
+
+### Documentation (finding 4): fixed
+- **Mechanisms versus established properties.** `security-model.md` now
+  separates the two, and `deployment.md` matches:
+  - no engine has run;
+  - profiles and state are not encrypted by the runtime;
+  - residency and the absence of vendor calls are code properties, not
+    demonstrated.
+- **Estimates.** `roadmap.md` now has separate estimates for first launch,
+  API integration, visualization and input (with the viewer), isolation, and
+  hardening. They total 16–33 weeks. That is not a schedule.

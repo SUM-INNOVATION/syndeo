@@ -14,6 +14,23 @@ Status words used throughout:
 This covers the server runtime (`syndeo-runtime`). The macOS app's model is
 `SECURITY.md` at the repository root, and nothing here changes it.
 
+## Mechanisms and established properties
+
+A mechanism being implemented is not the same as a deployment having the
+property it aims at. As of this branch:
+
+| Property | Mechanism | Established? |
+|---|---|---|
+| Callers see only their tenant's sessions, within their scopes | bearer credentials, tenant from the credential, scopes, session restriction | contract-tested on the mock |
+| Exclusive control, fencing, private mode | the control state machine, epochs, the revocation barrier | contract-tested on the mock; **not in a browser** |
+| Sessions survive storage faults without acting blind | admissions written before dispatch, unrecorded results reported as unknown (ADR 0003, "When state cannot be recorded") | contract-tested with injected write, flush, rename and directory-flush faults; not tested against real disk failure or power loss |
+| Web content is sandboxed, and sessions are isolated from each other | the engine's sandbox, verified from `/proc`; a process group and profile per session (ADR 0004) | **not established**: no engine has run. The verification code exists and has never checked a real engine |
+| Pages reach only allowed, public destinations | the per-session egress proxy | proxy unit-tested with real sockets; **not established** with a real engine, and nothing below the engine enforces it yet (R-03) |
+| Profiles and session state are encrypted at rest | none in the runtime: they are plain files in owner-only (0700/0600) directories | **not established**. At-rest encryption is the host's (volume or full-disk encryption), and the runtime does not check for it |
+| Data stays in the deployment's region | the runtime's own code opens no outbound connection except the egress proxy carrying a session's page traffic; names are resolved by the host's resolver | **not demonstrated**: a code property, with no capture of a deployed host's traffic. Region placement is the operator's |
+| No vendor telemetry or vendor calls | none in the runtime's code; the engine must make none (ADR 0004) | **not demonstrated**: no engine has run, and no egress capture exists |
+| Dependencies meet the project's dependency policy | `docs/dependency-policy.md` and its audit | **not met** for the whole workspace; see the policy's open items |
+
 ## Assets
 
 | Asset | Where it lives | Who may see it |
@@ -70,7 +87,7 @@ This covers the server runtime (`syndeo-runtime`). The macOS app's model is
 | T15 | Stale state after restart is trusted | restart → lifecycle `closed`, control `paused` with a new epoch, actor tokens gone, in-flight idempotency entries `outcome_unknown` | contract-tested |
 | T16 | Secrets in logs or reports | the audit records element refs, origins and lengths, never values or URLs with paths; tracing logs no request bodies | contract-tested: audit contains neither the synthetic secret nor typed text |
 | T17 | Supply-chain compromise of the engine | engine choice open (ADR 0005); it must come from a source with security support, pinned and verified, and pass the dependency policy | open |
-| T18 | Vendor telemetry or cross-region calls | the runtime makes no outbound calls of its own; the engine must contact no vendor service on its own (ADR 0004) | runtime: implemented; engine: open; a proxy-log check is planned |
+| T18 | Vendor telemetry or cross-region calls | the runtime's code makes no outbound calls of its own; the engine must contact no vendor service on its own (ADR 0004) | runtime: implemented, not demonstrated; engine: none; an egress capture is planned |
 | T19 | CAPTCHA, passkey, or site restriction circumvention | not done, by policy. A passkey on the person's device cannot be used by a server-side browser; the runtime offers human takeover instead | policy |
 
 ## Private mode

@@ -224,5 +224,3 @@ because a multi-tenant runtime must not inherit them.
    (`syndeo-proxy/src/main.rs:71-80, 922-934`).
 4. `release.yml:81` interpolates `${{ inputs.version }}` into a shell script
    (an injection pattern reachable only by people who may dispatch it).
-5. A keystore-adjacent Linux sandbox observation was reported privately to the
-   owner rather than here, per `SECURITY.md:3-7`.

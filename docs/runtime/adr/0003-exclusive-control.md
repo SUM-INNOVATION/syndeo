@@ -111,6 +111,73 @@ and any offer. Observation revocation persists. `Complete` is refused while
 a person holds control or is the disconnected holder, so the person's
 session can't be closed out from under them.
 
+### When state cannot be recorded
+
+Control state, admissions and results live in `session.json`, written
+atomically: a temporary file, flushed, renamed over the old one, and the
+directory flushed. When a write fails, the runtime does the safe thing for
+what was being written. It never carries on as if the write had happened.
+
+- **Admission.** A request with an idempotency key is admitted on a copy of
+  the session's records. The copy is written, and adopted only once the write
+  succeeds. If it fails, the request is refused with `state_not_durable`
+  (retry: safe, after a backoff), and the browser receives nothing. A request
+  without a key has no admission record, so it is admitted only while the
+  session's state is on disk. Keys for operations without a session
+  (`create_session`) are kept the same way in `state/idempotency.json`.
+- **A key already seen** is answered from its record whatever the state of
+  storage: replayed, `operation_in_progress`, `outcome_unknown` or
+  `idempotency_key_reused`. A request whose outcome is unknown is never
+  reported as "nothing happened".
+- **Result.** If the result of an action that may have reached the browser
+  cannot be written:
+  - the request is reported as `outcome_unknown` (retry: reconcile);
+  - its record becomes "unknown" in memory, and the disk still holds the
+    admission, which a restart also turns into "unknown";
+  - the same key never runs again, and never replays a result the disk
+    does not hold.
+- **The session.** After any failed write the session is marked as not
+  durable (`state_durable: false` in its status). Until a write succeeds,
+  nothing that acts is admitted: input, navigation, and opening, resuming or
+  restoring the browser. Each such request first tries to write the state
+  again. Reads, and changes that only stop things (close, suspend, delete,
+  complete), go ahead.
+- **Control.**
+  - A change that gives an agent authority or observation is written before
+    it takes effect, and refused (`state_not_durable`) if it cannot be:
+    assignment, an offer, accepting one, reconnecting, leaving private mode,
+    or allowing observation.
+  - Every other change takes authority away, and applies at once whether or
+    not it can be written, with `durable: false` in the response. A person's
+    takeover, private mode and a pause are never held up by storage.
+  - If the runtime then stops before writing, the session restarts from its
+    last written state. Recovery always lands paused with no holder and a new
+    epoch, so no unrecorded grant survives a restart, and no request sent
+    before it can act after it.
+  - **The limit.** Private mode entered in that window is not remembered.
+    The agent still holds nothing after the restart, but it is not barred
+    from observing until a person enters private mode again.
+- **Creation and deletion.**
+  - A session whose state cannot be written at creation is removed and
+    never shown to anyone.
+  - A deletion is recorded before any file is removed. If the record cannot
+    be written, the files are removed anyway.
+  - If neither the record nor the removal reaches the disk, the deletion is
+    reported as `outcome_unknown`, and the session stays, deleted and
+    unusable, so the request can be sent again.
+- **After a restart.** A request whose admission was written answers
+  `outcome_unknown`. If the directory flush failed, the admission may or may
+  not be on disk, so the same applies. A request whose admission never
+  reached the disk is new, and runs.
+  - Actor tokens do not survive a restart. A re-minted token cannot match
+    an older token's keys, so the guard against re-sending an identical
+    request is the epoch: recovery has advanced it, and the old request is
+    refused as stale.
+
+`tests/persistence_faults.rs` injects failures at each stage of the write,
+in a test build only (the `fault-injection` feature). It checks each rule
+above against what the mock engine received, and includes restarts.
+
 ## Rejected alternatives
 
 - **Leases with expiry instead of epochs.** Clocks and expiry races make

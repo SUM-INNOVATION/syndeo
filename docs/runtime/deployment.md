@@ -93,7 +93,8 @@ engine's sandbox is decided per backend.
 | Revoke an agent | `DELETE /v1/actors/{actor}/tokens` by the application | contract |
 | Delete a session and its data | `DELETE /v1/sessions/{id}`, returns what was removed | contract |
 | Engine security updates | rebuild the image or package on every security release of the chosen engine, then restart. Sessions come back closed and paused; persistent profiles are kept | operational duty, once an engine exists |
-| Data residency | run the host, the state directory and the logs in the required region. The runtime makes no outbound calls of its own; the engine must not either (ADR 0004) | runtime: implemented; engine: open; egress check planned |
+| Data residency | run the host, the state directory and the logs in the required region. The runtime's code makes no outbound calls of its own; the engine must not either (ADR 0004) | not demonstrated: a code property, no capture of a deployed host's traffic; no engine has run |
+| Encryption at rest | the runtime does not encrypt profiles or state; put the state directory on an encrypted volume | not established: the runtime does not check it |
 
 ## 5. Exposure rules
 
