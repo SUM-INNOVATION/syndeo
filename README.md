@@ -1715,6 +1715,10 @@ licences, whose conditions bite on modifying and renaming the font files.
 cargo deny check licenses bans sources
 ```
 
+Which vendors' components may be used, and the ones still in the tree, are
+in [`docs/dependency-policy.md`](docs/dependency-policy.md). Syndeo does not
+conform to that policy yet; its open items are listed there.
+
 ## Known gaps
 
 Everything that is missing or deferred is filed rather than left in a comment.

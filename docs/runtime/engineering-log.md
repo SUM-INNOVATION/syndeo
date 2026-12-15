@@ -263,7 +263,8 @@ draft PR; no merge, deployment or release.
   the runtime crates no longer reach any crate the audit flagged except
   `ring`, which is referred to the founder.
 - The runtime's tree is now 128 registry crates (`licensing.md`).
-- The rest of the workspace audit is reported to the founder separately.
+- The rest of the workspace audit was reported to the founder. Its findings
+  are now public, as the open items in `docs/dependency-policy.md`.
 
 ### Checks after the removal (macOS host)
 - `cargo fmt --all --check`: ok.
