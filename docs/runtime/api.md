@@ -112,6 +112,7 @@ Columns: **Authority** — `owner`: the caller's tenant owns the session (metada
 | `resource_exhausted` | 503 | after_change |
 | `rate_limited` | 429 | after_change |
 | `session_unavailable` | 503 | after_change |
+| `state_not_durable` | 503 | safe |
 | `destination_refused` | 403 | never |
 | `action_failed` | 422 | after_change |
 | `internal` | 500 | safe |

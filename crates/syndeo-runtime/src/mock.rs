@@ -286,6 +286,26 @@ fn field_info(d: &Doc, f: &Field) -> FieldInfo {
     }
 }
 
+/// With the `fault-injection` feature (test builds only), every call that
+/// acts on a page is appended, by name only, to the file named by
+/// `SYNDEO_MOCK_ACTION_LOG`, so a test in another process can see exactly
+/// what reached the engine. Without the feature this is nothing.
+fn received(action: &str) {
+    #[cfg(feature = "fault-injection")]
+    if let Some(path) = std::env::var_os("SYNDEO_MOCK_ACTION_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{action}");
+        }
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    let _ = action;
+}
+
 fn unsupported(what: &str) -> ApiError {
     ApiError::unsupported(what)
 }
@@ -321,14 +341,17 @@ impl Page for MockPage {
         _wait: LoadState,
         _t: Duration,
     ) -> Result<Option<u16>, ApiError> {
+        received("navigate");
         self.alive()?;
         self.goto(url.clone());
         Ok(Some(200))
     }
     async fn history(&self, _d: i32, _w: LoadState, _t: Duration) -> Result<(), ApiError> {
+        received("history");
         Err(unsupported("history in the mock engine"))
     }
     async fn reload(&self, _w: LoadState, _t: Duration) -> Result<(), ApiError> {
+        received("reload");
         self.alive()?;
         let url = self.doc.lock().unwrap().url.clone();
         if let Some(u) = url {
@@ -361,9 +384,11 @@ impl Page for MockPage {
         }])
     }
     async fn create_tab(&self) -> Result<TabId, ApiError> {
+        received("create_tab");
         Err(unsupported("more than one tab in the mock engine"))
     }
     async fn switch_tab(&self, tab: &TabId) -> Result<(), ApiError> {
+        received("switch_tab");
         if &self.doc.lock().unwrap().tab == tab {
             Ok(())
         } else {
@@ -371,6 +396,7 @@ impl Page for MockPage {
         }
     }
     async fn close_tab(&self, _t: &TabId) -> Result<(), ApiError> {
+        received("close_tab");
         Err(ApiError::new(
             ErrorCode::ActionFailed,
             "the last tab cannot be closed; close the session",
@@ -511,6 +537,7 @@ impl Page for MockPage {
         })
     }
     async fn click(&self, el: &ElementRef, fence: Fence<'_>) -> Result<(), ApiError> {
+        received("click");
         self.check(el)?;
         fence()?;
         let (submit, url) = {
@@ -536,6 +563,7 @@ impl Page for MockPage {
         Ok(())
     }
     async fn focus(&self, el: &ElementRef, fence: Fence<'_>) -> Result<(), ApiError> {
+        received("focus");
         self.check(el)?;
         fence()?;
         self.doc.lock().unwrap().focused = Some(el.node);
@@ -548,6 +576,7 @@ impl Page for MockPage {
         replace: bool,
         fence: Fence<'_>,
     ) -> Result<(), ApiError> {
+        received("type_text");
         self.check(el)?;
         let total = text.chars().count() as u32;
         if replace {
@@ -584,6 +613,7 @@ impl Page for MockPage {
         choice: &OptionChoice,
         fence: Fence<'_>,
     ) -> Result<(), ApiError> {
+        received("select");
         self.check(el)?;
         fence()?;
         let want = match choice {
@@ -611,6 +641,7 @@ impl Page for MockPage {
         checked: bool,
         fence: Fence<'_>,
     ) -> Result<(), ApiError> {
+        received("set_checked");
         self.check(el)?;
         fence()?;
         let mut d = self.doc.lock().unwrap();
@@ -632,6 +663,7 @@ impl Page for MockPage {
         _dy: f64,
         fence: Fence<'_>,
     ) -> Result<(), ApiError> {
+        received("scroll");
         self.alive()?;
         fence()
     }
@@ -642,9 +674,11 @@ impl Page for MockPage {
         _d: &[u8],
         _f: Fence<'_>,
     ) -> Result<(), ApiError> {
+        received("upload");
         Err(unsupported("file_upload"))
     }
     async fn pointer(&self, events: &[PointerEvent], fence: Fence<'_>) -> Result<u32, ApiError> {
+        received("pointer");
         self.alive()?;
         for (i, _) in events.iter().enumerate() {
             fence().map_err(|e| partial(e, i as u32, events.len() as u32))?;
@@ -652,6 +686,7 @@ impl Page for MockPage {
         Ok(events.len() as u32)
     }
     async fn keyboard(&self, events: &[KeyEvent], fence: Fence<'_>) -> Result<u32, ApiError> {
+        received("keyboard");
         self.alive()?;
         for (i, ev) in events.iter().enumerate() {
             fence().map_err(|e| partial(e, i as u32, events.len() as u32))?;
@@ -676,6 +711,7 @@ impl Page for MockPage {
         _p: &[TouchPoint],
         _f: Fence<'_>,
     ) -> Result<u32, ApiError> {
+        received("touch");
         Err(unsupported("touch_input"))
     }
     fn viewport_revision(&self) -> u64 {

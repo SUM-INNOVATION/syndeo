@@ -137,6 +137,9 @@ pub struct Session {
     cast: tokio::sync::Mutex<()>,
     generation: AtomicU64,
     closing: AtomicBool,
+    /// Set when the session's state could not be written, cleared when a
+    /// write succeeds. While set, nothing that acts is admitted.
+    unsaved: AtomicBool,
 }
 
 impl Session {
@@ -161,8 +164,9 @@ impl Session {
         self.dir.join("profile")
     }
 
-    fn persist(&self, inner: &Inner) {
-        let p = Persisted {
+    /// The session's state as it is written to disk.
+    fn snapshot(&self, inner: &Inner) -> Persisted {
+        Persisted {
             id: self.id.clone(),
             tenant: self.tenant.clone(),
             application: self.application.clone(),
@@ -178,13 +182,45 @@ impl Session {
             restarts: inner.restarts,
             last_agent: inner.last_agent.clone(),
             last_url: inner.last_url.clone(),
-        };
-        if let Err(e) = crate::util::write_atomic(
-            &self.dir.join("session.json"),
-            &serde_json::to_vec_pretty(&p).unwrap(),
-        ) {
-            tracing::error!(session = %self.id, error = %e, "could not persist session state");
         }
+    }
+
+    /// Write `state` as the session's state. A failure marks the session as
+    /// not durable until a later write succeeds.
+    fn write_state(&self, state: &Persisted) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(state).expect("session state serializes");
+        let r = crate::util::write_atomic(&self.dir.join("session.json"), &bytes);
+        match &r {
+            Ok(()) => {
+                if self.unsaved.swap(false, Ordering::SeqCst) {
+                    tracing::info!(session = %self.id, "session state is recorded again");
+                }
+            }
+            Err(e) => {
+                self.unsaved.store(true, Ordering::SeqCst);
+                tracing::error!(session = %self.id, error = %e, "could not record session state");
+            }
+        }
+        r
+    }
+
+    /// Record the session's current state.
+    fn persist(&self, inner: &Inner) -> std::io::Result<()> {
+        self.write_state(&self.snapshot(inner))
+    }
+
+    /// Whether the session's state on disk is its current state.
+    fn durable(&self) -> bool {
+        !self.unsaved.load(Ordering::SeqCst)
+    }
+
+    /// Before admitting anything that acts: if an earlier write failed, try
+    /// again, and refuse if it fails again.
+    fn ensure_durable(&self, inner: &Inner) -> Result<(), ApiError> {
+        if self.durable() {
+            return Ok(());
+        }
+        self.persist(inner).map_err(|_| not_durable())
     }
 
     fn info(&self, engine: &EngineInfo) -> SessionInfo {
@@ -333,11 +369,59 @@ fn caller_kind(c: &Caller) -> CallerKind {
 }
 
 /// Errors that prove nothing reached the page: the key may be used again.
+/// Refused before acting, because the state that admitting the request
+/// would change could not be recorded. Nothing reached the browser.
+fn not_durable() -> ApiError {
+    ApiError::new(
+        ErrorCode::StateNotDurable,
+        "the runtime could not record the session's state, so it did nothing; retry after a backoff",
+    )
+}
+
+/// After acting: the browser may have acted, but the result could not be
+/// recorded, so it is reported, and remembered, as of unknown outcome.
+fn unrecorded() -> ApiError {
+    ApiError::new(
+        ErrorCode::OutcomeUnknown,
+        "the action may have taken effect, but the runtime could not record it; observe the session before deciding what to do",
+    )
+    .with_detail(json!({ "cause": "state_not_durable" }))
+}
+
+/// Operations refused while a session's state cannot be recorded: anything
+/// that acts on the page, and lifecycle changes that start a browser. Reads,
+/// and changes that only stop things (close, suspend, delete, complete), go
+/// ahead; control changes decide for themselves (`grants_authority`).
+fn needs_durable_state(spec: &OperationSpec) -> bool {
+    spec.authority == Authority::Input
+        || matches!(
+            spec.name,
+            "open_session" | "resume_session" | "restore_session"
+        )
+}
+
+/// Control changes that give an agent authority or observation it did not
+/// have. They are recorded before they take effect, and refused when they
+/// cannot be. Every other change takes authority away, and applies at once
+/// whether or not it can be recorded.
+fn grants_authority(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::AssignAgent { .. }
+            | Command::OfferToAgent { .. }
+            | Command::AcceptOffer
+            | Command::ExitPrivate
+            | Command::AllowAgentObservation
+            | Command::Reconnect
+    )
+}
+
 fn refused_before_effect(code: ErrorCode) -> bool {
     use ErrorCode::*;
     matches!(
         code,
-        InvalidRequest
+        StateNotDurable
+            | InvalidRequest
             | Unauthenticated
             | Forbidden
             | NotFound
@@ -372,6 +456,7 @@ impl Runtime {
             sessions: RwLock::new(HashMap::new()),
             idempotency: Mutex::new(Store::new(10_000)),
         });
+        rt.load_keys()?;
         rt.load()?;
         rt.prune_audit();
         Ok(rt)
@@ -459,13 +544,47 @@ impl Runtime {
             if session.profile == ProfileKind::Ephemeral {
                 let _ = std::fs::remove_dir_all(session.profile_dir());
             }
-            session.persist(&session.inner.lock().unwrap());
+            // A failure marks the session; whatever acts on it first records
+            // its state again, or is refused.
+            let _ = session.persist(&session.inner.lock().unwrap());
             self.sessions
                 .write()
                 .unwrap()
                 .insert(session.id.clone(), session);
         }
         Ok(())
+    }
+
+    fn keys_path(&self) -> PathBuf {
+        self.cfg.state_dir.join("idempotency.json")
+    }
+
+    /// Read back the keys of operations without a session (create_session).
+    /// Anything that was running becomes of unknown outcome. Unreadable
+    /// records stop the start: forgetting them could create a session twice.
+    fn load_keys(&self) -> anyhow::Result<()> {
+        let mut store = match std::fs::read(self.keys_path()) {
+            Ok(bytes) => serde_json::from_slice::<Store>(&bytes).map_err(|e| {
+                anyhow::anyhow!(
+                    "{}: unreadable idempotency records: {e}",
+                    self.keys_path().display()
+                )
+            })?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::new(10_000),
+            Err(e) => return Err(e.into()),
+        };
+        store.recover(util::unix_ms());
+        *self.idempotency.lock().unwrap() = store;
+        Ok(())
+    }
+
+    fn write_keys(&self, store: &Store) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(store).expect("idempotency records serialize");
+        let r = util::write_atomic(&self.keys_path(), &bytes);
+        if let Err(e) = &r {
+            tracing::error!(error = %e, "could not record idempotency records");
+        }
+        r
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -521,6 +640,7 @@ impl Runtime {
             cast: tokio::sync::Mutex::new(()),
             generation: AtomicU64::new(0),
             closing: AtomicBool::new(false),
+            unsaved: AtomicBool::new(false),
         }))
     }
 
@@ -618,7 +738,10 @@ impl Runtime {
             None => None,
         };
 
-        // Idempotency: decide before doing anything.
+        // Idempotency: decide before doing anything. A key already seen is
+        // answered from its record (replayed, unknown, in progress, reused)
+        // whatever the state of storage; only a request about to run needs
+        // its admission on disk.
         let binding = match (&key, spec.keyed) {
             (Some(k), Keyed::Optional | Keyed::Required) => Some(Binding {
                 principal: p.credential.clone(),
@@ -629,6 +752,11 @@ impl Runtime {
         };
         if let Some(b) = &binding {
             let digest = request_digest(spec.name, &json!({ "ids": ids, "body": body }));
+            // Admission is decided on a copy of the records, the copy is
+            // written, and only then adopted. The browser is never asked to
+            // act on a request whose admission is not on disk, and a crash
+            // from then on is remembered as an unknown outcome, never
+            // forgotten and run again.
             let admitted = match &session {
                 Some(s) => {
                     let mut inner = s.inner.lock().unwrap();
@@ -636,21 +764,29 @@ impl Runtime {
                     inner
                         .idempotency
                         .expire(now, IDEMPOTENCY_TTL.as_millis() as u64);
-                    let r = inner.idempotency.admit(b.clone(), &digest, now);
-                    if matches!(r, Ok(Admit::Execute)) {
-                        // On disk before anything happens: a crash from here on
-                        // is remembered as an unknown outcome.
-                        s.persist(&inner);
+                    let mut store = inner.idempotency.clone();
+                    let r = store.admit(b.clone(), &digest, now)?;
+                    if r == Admit::Execute {
+                        let mut state = s.snapshot(&inner);
+                        state.idempotency = store.clone();
+                        s.write_state(&state).map_err(|_| not_durable())?;
                     }
+                    inner.idempotency = store;
                     r
                 }
                 None => {
                     let mut store = self.idempotency.lock().unwrap();
                     let now = util::unix_ms();
                     store.expire(now, IDEMPOTENCY_TTL.as_millis() as u64);
-                    store.admit(b.clone(), &digest, now)
+                    let mut next = store.clone();
+                    let r = next.admit(b.clone(), &digest, now)?;
+                    if r == Admit::Execute {
+                        self.write_keys(&next).map_err(|_| not_durable())?;
+                    }
+                    *store = next;
+                    r
                 }
-            }?;
+            };
             if let Admit::Replay { status, response } = admitted {
                 return Ok(Outcome {
                     status,
@@ -662,12 +798,23 @@ impl Runtime {
             }
         }
 
+        // Without a key there is no admission record to write, so nothing that
+        // acts is admitted unless the session's state is on disk. (With a key,
+        // writing the admission recorded the whole state.)
+        if binding.is_none() {
+            if let Some(s) = &session {
+                if needs_durable_state(spec) {
+                    s.ensure_durable(&s.inner.lock().unwrap())?;
+                }
+            }
+        }
+
         let limit = Duration::from_millis(spec.max_timeout_ms as u64);
         let deadline = timeout
             .unwrap_or(Duration::from_millis(spec.timeout_ms as u64))
             .min(limit);
         let run = self.dispatch(p, spec, session.clone(), id_of, &body, deadline);
-        let result = match tokio::time::timeout(deadline, run).await {
+        let mut result = match tokio::time::timeout(deadline, run).await {
             Ok(r) => r,
             Err(_) => Err(ApiError::new(
                 ErrorCode::Timeout,
@@ -693,13 +840,33 @@ impl Runtime {
                     now,
                 ),
             };
-            match &session {
+            // Whether the browser may have acted on it.
+            let acted = !matches!(&result, Err(e) if refused_before_effect(e.code));
+            let recorded = match &session {
                 Some(s) => {
                     let mut inner = s.inner.lock().unwrap();
                     finish(&mut inner.idempotency);
-                    s.persist(&inner);
+                    let r = s.persist(&inner);
+                    if r.is_err() && acted {
+                        inner.idempotency.mark_unknown(b, now);
+                    }
+                    r
                 }
-                None => finish(&mut self.idempotency.lock().unwrap()),
+                None => {
+                    let mut store = self.idempotency.lock().unwrap();
+                    finish(&mut store);
+                    let r = self.write_keys(&store);
+                    if r.is_err() && acted {
+                        store.mark_unknown(b, now);
+                    }
+                    r
+                }
+            };
+            // A result the disk does not hold is never reported as known, and
+            // never replayed: the same key now answers `outcome_unknown`. (A
+            // refusal did nothing, so it stands.)
+            if recorded.is_err() && acted {
+                result = Err(unrecorded());
             }
         }
 
@@ -848,9 +1015,11 @@ impl Runtime {
         }
         let id = SessionId::from_body(&util::random_id_body());
         let dir = self.cfg.state_dir.join("sessions").join(id.as_str());
-        create_private_dir(&dir)
-            .and_then(|()| util::sync_dir(&dir))
-            .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+        if let Err(e) = create_private_dir(&dir).and_then(|()| util::sync_dir(&dir)) {
+            tracing::error!(error = %e, "could not create a session directory");
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(not_durable());
+        }
         let session = self.make_session(
             id.clone(),
             p.tenant.clone(),
@@ -880,7 +1049,13 @@ impl Runtime {
                 return Err(e);
             }
         };
-        session.persist(&session.inner.lock().unwrap());
+        if session.persist(&session.inner.lock().unwrap()).is_err() {
+            // Never shown to anyone: a session whose state is not on disk
+            // would vanish at the next start.
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = util::sync_dir(&dir);
+            return Err(not_durable());
+        }
         self.sessions
             .write()
             .unwrap()
@@ -938,7 +1113,8 @@ impl Runtime {
             Err(e) => {
                 let mut inner = s.inner.lock().unwrap();
                 inner.lifecycle = Lifecycle::Closed;
-                s.persist(&inner);
+                // A failure marks the session; the start's own error stands.
+                let _ = s.persist(&inner);
                 return Err(e);
             }
         };
@@ -954,7 +1130,9 @@ impl Runtime {
         {
             let mut inner = s.inner.lock().unwrap();
             inner.lifecycle = Lifecycle::Running;
-            s.persist(&inner);
+            // A failure marks the session; callers acting for a client report
+            // it (`s.durable()`), the crash handler carries on.
+            let _ = s.persist(&inner);
         }
         // Watch for the browser going away.
         let rt = self.clone();
@@ -1001,7 +1179,7 @@ impl Runtime {
                 inner.lifecycle = Lifecycle::Failed;
                 let _ = inner.control.apply(&Caller::System, Command::Fail, None);
             }
-            s.persist(&inner);
+            let _ = s.persist(&inner);
             let _ = s.control_events.send(inner.control.view());
             give_up
         };
@@ -1033,14 +1211,14 @@ impl Runtime {
             Ok(()) => {
                 let mut inner = s.inner.lock().unwrap();
                 inner.restarts += 1;
-                s.persist(&inner);
+                let _ = s.persist(&inner);
             }
             Err(e) => {
                 tracing::error!(session = %s.id, error = %e, "restart after crash failed");
                 let mut inner = s.inner.lock().unwrap();
                 inner.lifecycle = Lifecycle::Failed;
                 let _ = inner.control.apply(&Caller::System, Command::Fail, None);
-                s.persist(&inner);
+                let _ = s.persist(&inner);
             }
         }
     }
@@ -1192,38 +1370,59 @@ impl Runtime {
         expected: Option<Epoch>,
     ) -> Result<ControlChange, ApiError> {
         let gate = s.gate.write().await;
-        let (t, view) = {
+        let applied = {
             let mut inner = s.inner.lock().unwrap();
-            let t = inner.control.apply(&p.caller, command.clone(), expected);
-            let t = match t {
-                Ok(t) => t,
-                Err(e) => {
-                    drop(inner);
-                    self.audit(
-                        p,
-                        Some(&s.id),
-                        "control",
-                        e.code.as_str(),
-                        None,
-                        Target {
-                            transition: Some(command_name(&command)),
-                            ..Default::default()
+            let mut control = inner.control.clone();
+            control
+                .apply(&p.caller, command.clone(), expected)
+                .and_then(|t| {
+                    let last_agent = match &command {
+                        Command::AssignAgent { agent } => Some(agent.clone()),
+                        Command::AcceptOffer => match &p.caller {
+                            Caller::Agent(a) => Some(a.clone()),
+                            _ => inner.last_agent.clone(),
                         },
-                    );
-                    return Err(e);
-                }
-            };
-            match &command {
-                Command::AssignAgent { agent } => inner.last_agent = Some(agent.clone()),
-                Command::AcceptOffer => {
-                    if let Caller::Agent(a) = &p.caller {
-                        inner.last_agent = Some(a.clone());
-                    }
-                }
-                _ => {}
+                        _ => inner.last_agent.clone(),
+                    };
+                    let durable = if grants_authority(&command) {
+                        // Recorded before it takes effect: a grant the disk
+                        // does not hold is never made.
+                        let mut state = s.snapshot(&inner);
+                        state.control = control.clone();
+                        state.last_agent = last_agent.clone();
+                        s.write_state(&state).map_err(|_| not_durable())?;
+                        inner.control = control;
+                        inner.last_agent = last_agent;
+                        true
+                    } else {
+                        // Taking authority away is never held up by storage.
+                        // If the runtime stops before this is recorded, the
+                        // session restarts from its last recorded state,
+                        // paused with no holder.
+                        inner.control = control;
+                        inner.last_agent = last_agent;
+                        s.persist(&inner).is_ok()
+                    };
+                    Ok((t, inner.control.view(), durable))
+                })
+        };
+        let (t, view, durable) = match applied {
+            Ok(a) => a,
+            Err(e) => {
+                drop(gate);
+                self.audit(
+                    p,
+                    Some(&s.id),
+                    "control",
+                    e.code.as_str(),
+                    None,
+                    Target {
+                        transition: Some(command_name(&command)),
+                        ..Default::default()
+                    },
+                );
+                return Err(e);
             }
-            s.persist(&inner);
-            (t, inner.control.view())
         };
         // The barrier: before this returns, no agent or application stream
         // remains open and none can send another frame (they check under the
@@ -1260,6 +1459,7 @@ impl Runtime {
             from: t.from,
             control: view,
             by: p.caller.clone(),
+            durable,
         })
     }
 
@@ -1289,6 +1489,7 @@ impl Runtime {
                     browser_alive: s.page.read().unwrap().is_some()
                         && inner.lifecycle == Lifecycle::Running,
                     restarts: inner.restarts,
+                    state_durable: s.durable(),
                 }))
             }
             "open_session" => {
@@ -1304,6 +1505,9 @@ impl Runtime {
                     }
                 }
                 self.open_browser(s).await?;
+                if !s.durable() {
+                    return Err(unrecorded());
+                }
                 done(ok(s.info(&engine)))
             }
             "suspend_session" => {
@@ -1326,7 +1530,7 @@ impl Runtime {
                         }
                         let mut inner = s.inner.lock().unwrap();
                         inner.lifecycle = Lifecycle::Running;
-                        s.persist(&inner);
+                        s.persist(&inner).map_err(|_| unrecorded())?;
                     }
                     ("resume_session", Lifecycle::Hibernated)
                     | (
@@ -1340,14 +1544,16 @@ impl Runtime {
                             ));
                         }
                         self.open_browser(s).await?;
-                        {
+                        let recorded = {
                             let mut inner = s.inner.lock().unwrap();
                             let _ = inner
                                 .control
                                 .apply(&Caller::System, Command::Recovered, None);
-                            s.persist(&inner);
+                            let r = s.persist(&inner);
                             let _ = s.control_events.send(inner.control.view());
-                        }
+                            r
+                        };
+                        recorded.map_err(|_| unrecorded())?;
                         let last = s.inner.lock().unwrap().last_url.clone();
                         if let Some(u) = last.and_then(|u| url::Url::parse(&u).ok()) {
                             if s.policy.check_url(&u).is_ok() {
@@ -1376,8 +1582,9 @@ impl Runtime {
                     let _ = inner
                         .control
                         .apply(&Caller::System, Command::Recovered, None);
-                    s.persist(&inner);
+                    let r = s.persist(&inner);
                     let _ = s.control_events.send(inner.control.view());
+                    r.map_err(|_| unrecorded())?;
                 }
                 if s.profile == ProfileKind::Ephemeral {
                     let _ = std::fs::remove_dir_all(s.profile_dir());
@@ -1388,7 +1595,7 @@ impl Runtime {
             "delete_session" => {
                 self.stop_browser(s).await;
                 s.revoke_streams(|_| true, "the session was deleted");
-                let records = {
+                let (records, tombstoned) = {
                     let mut inner = s.inner.lock().unwrap();
                     let _ = inner
                         .control
@@ -1397,14 +1604,23 @@ impl Runtime {
                     let n = inner.idempotency.len() as u32;
                     inner.idempotency = Store::new(1);
                     // Durable before any file goes, so a crash part-way
-                    // finishes the deletion at the next start (`load`).
-                    s.persist(&inner);
+                    // finishes the deletion at the next start (`load`). If it
+                    // cannot be recorded, the files still go: deleting is never
+                    // held up by storage.
+                    let tombstoned = s.persist(&inner).is_ok();
                     let _ = s.control_events.send(inner.control.view());
-                    n
+                    (n, tombstoned)
                 };
                 s.frames.send_replace(None);
                 let removed = (std::fs::remove_dir_all(&s.dir).is_ok() || !s.dir.exists())
                     && util::sync_dir(&s.dir).is_ok();
+                if !removed && !tombstoned {
+                    // Neither the deletion record nor the removal is on disk,
+                    // so the session could come back at the next start. It
+                    // stays here, deleted and unusable, so delete can be sent
+                    // again.
+                    return Err(unrecorded());
+                }
                 self.sessions.write().unwrap().remove(&s.id);
                 done(ok(DeletionReport {
                     session: s.id.clone(),
@@ -1979,7 +2195,7 @@ impl Runtime {
                 }
                 let mut inner = s.inner.lock().unwrap();
                 inner.lifecycle = Lifecycle::Frozen;
-                s.persist(&inner);
+                s.persist(&inner).map_err(|_| unrecorded())?;
             }
             SuspendMode::Hibernate => {
                 if s.profile != ProfileKind::Persistent {
@@ -1992,7 +2208,7 @@ impl Runtime {
                 s.revoke_streams(|_| true, "the session was suspended");
                 let mut inner = s.inner.lock().unwrap();
                 inner.lifecycle = Lifecycle::Hibernated;
-                s.persist(&inner);
+                s.persist(&inner).map_err(|_| unrecorded())?;
             }
         }
         Ok(())
@@ -2137,7 +2353,9 @@ impl Runtime {
             if inner.lifecycle == Lifecycle::Running || inner.lifecycle == Lifecycle::Frozen {
                 inner.lifecycle = Lifecycle::Closed;
             }
-            s.persist(&inner);
+            // Nothing to tell anyone at shutdown; the next start reads the
+            // last recorded state, which comes back closed and paused anyway.
+            let _ = s.persist(&inner);
         }
     }
 }

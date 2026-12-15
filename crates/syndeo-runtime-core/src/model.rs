@@ -598,6 +598,18 @@ pub struct ControlChange {
     pub from: Phase,
     pub control: ControlView,
     pub by: Caller,
+    /// Whether the new control state is on disk. A change that takes
+    /// authority away (a takeover, private mode, a pause) applies at once
+    /// even when the runtime cannot record it, and says so here; if the
+    /// runtime then stops before recording it, the session restarts from its
+    /// last recorded state, paused with no holder. A change that grants
+    /// authority is refused instead (`state_not_durable`).
+    #[serde(default = "recorded")]
+    pub durable: bool,
+}
+
+fn recorded() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -842,6 +854,11 @@ pub struct SessionStatus {
     pub control: ControlView,
     pub browser_alive: bool,
     pub restarts: u32,
+    /// False while the runtime cannot record the session's state. Until it
+    /// can, actions, and control changes that grant authority, are refused
+    /// with `state_not_durable`.
+    #[serde(default = "recorded")]
+    pub state_durable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

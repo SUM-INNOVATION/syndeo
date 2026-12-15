@@ -9,6 +9,15 @@ description = "The browser runtime server: isolated browser sessions behind a ve
 name = "syndeo-runtime"
 path = "src/main.rs"
 
+[features]
+# Test builds only: storage faults at chosen stages of a durable write, and a
+# log of what reaches the mock engine. Never in a release build.
+fault-injection = []
+
+[[test]]
+name = "persistence_faults"
+required-features = ["fault-injection"]
+
 [dependencies]
 syndeo-runtime-core.workspace = true
 # Only for `reach::is_public`, the reviewed address classifier.

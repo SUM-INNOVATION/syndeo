@@ -7,15 +7,94 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// the old or the new content, never a mixture, and the new content once
 /// this returns: write a 0600 temporary file, flush it, rename it over
 /// `path`, then flush the directory so the rename itself is durable.
+///
+/// An error means the new content may not survive a crash. After a failed
+/// directory flush the rename has happened, so the new content is visible
+/// and may or may not be durable; callers must treat both outcomes as
+/// possible.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
+    fault(path, Stage::Write)?;
     let mut f = create_private(&tmp)?;
     f.write_all(bytes)?;
+    fault(path, Stage::Flush)?;
     f.sync_all()?;
     drop(f);
+    fault(path, Stage::Rename)?;
     std::fs::rename(&tmp, path)?;
     sync_dir(path)
+}
+
+/// The stages of a durable write, named for fault injection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Write,
+    Flush,
+    Rename,
+    SyncDir,
+}
+
+impl Stage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stage::Write => "write",
+            Stage::Flush => "flush",
+            Stage::Rename => "rename",
+            Stage::SyncDir => "sync-dir",
+        }
+    }
+}
+
+/// With the `fault-injection` feature (test builds only), fail a stage of a
+/// write when the file named by `SYNDEO_RUNTIME_FAULTS` says so. Each line is
+/// `<stage> <file name or *> [skip=<n>]`: the first `n` matching writes
+/// succeed, every later one fails, until the line is removed. Without the
+/// feature this is nothing.
+#[cfg(feature = "fault-injection")]
+fn fault(path: &Path, stage: Stage) -> std::io::Result<()> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static HITS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+    let Some(spec) = std::env::var_os("SYNDEO_RUNTIME_FAULTS") else {
+        return Ok(());
+    };
+    let Ok(text) = std::fs::read_to_string(spec) else {
+        return Ok(());
+    };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(st), Some(file)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if st != stage.as_str() || (file != "*" && file != name) {
+            continue;
+        }
+        let skip = parts
+            .find_map(|p| p.strip_prefix("skip="))
+            .and_then(|n| n.parse::<u32>().ok())
+            .unwrap_or(0);
+        let mut hits = HITS.lock().unwrap();
+        let n = hits
+            .get_or_insert_with(HashMap::new)
+            .entry(line.to_owned())
+            .or_insert(0);
+        *n += 1;
+        if *n > skip {
+            return Err(std::io::Error::other(format!(
+                "injected fault: {} of {name}",
+                stage.as_str()
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "fault-injection"))]
+#[inline(always)]
+fn fault(_path: &Path, _stage: Stage) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Create `path` afresh, readable and writable by the owner only. A stale
@@ -37,6 +116,7 @@ pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Flush the directory holding `path`, making a rename into it durable.
 pub fn sync_dir(path: &Path) -> std::io::Result<()> {
+    fault(path, Stage::SyncDir)?;
     let dir = match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
