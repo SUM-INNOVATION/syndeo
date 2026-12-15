@@ -56,7 +56,7 @@ struct RunArgs {
     /// Where the cache lives.
     #[arg(long)]
     cache: Option<PathBuf>,
-    /// system | dot:cloudflare | doh:cloudflare | doh:google | doh:quad9
+    /// system | dot:cloudflare | doh:cloudflare | dot:quad9 | doh:quad9
     #[arg(long, default_value = "doh:cloudflare")]
     dns: String,
     /// Run the cache with shared-cache semantics. On unless `--shared=false`.

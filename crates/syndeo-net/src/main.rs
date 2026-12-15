@@ -18,7 +18,7 @@ struct Cli {
     socket: Option<PathBuf>,
     #[arg(long)]
     cache: Option<PathBuf>,
-    /// system | dot:cloudflare | doh:cloudflare | doh:google | doh:quad9
+    /// system | dot:cloudflare | doh:cloudflare | dot:quad9 | doh:quad9
     /// Serve one site's stored resources to another.
     ///
     /// Off by default: a cache keyed on the URL alone lets one site time a
