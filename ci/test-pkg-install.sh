@@ -1192,7 +1192,9 @@ published_upgrade() {
   must "  ... byte for byte the bundle the published package carries, its stapled ticket among it (CDHash $was)" eval \
     "[ -f '$APP/Contents/CodeResources' ] && same_bundle '$APP' '$st/published-$v/Syndeo.pkg/Payload/Syndeo.app'"
   # What a person who has used V has: a file of theirs where Syndeo keeps
-  # its data, and a search engine chosen in its Settings.
+  # its data, and a search engine chosen in its Settings. Startpage, which V
+  # offered and this version does not: the upgrade leaves the choice stored
+  # as it was, and the app reads it as Off (ci/test-app.sh, searching).
   present "$asd" || plant dir "$asd" "$(id -un):$(id -gn)" 700
   kept="$asd/kept-across-the-upgrade-from-$v"
   plant file "$kept" "a person's file, which no upgrade may touch

@@ -52,13 +52,17 @@
 #     pressing the first tab's row shows that tab; what is typed in the
 #     command bar suggests the open tab whose title has it, and choosing it
 #     brings that tab to the front, opening none;
-#   - search: Syndeo > Settings… offers DuckDuckGo, Startpage, Brave Search,
-#     Google, Bing and Off, with DuckDuckGo chosen before anyone chooses, and
-#     keeps what is chosen; with Off, a word is refused with Syndeo's own page
-#     and the proxy's count does not move; with DuckDuckGo, words typed, and
-#     the field then left, send nothing, and Return opens DuckDuckGo's fixed
-#     https address with them encoded, through the proxy; the log says a
-#     search was made with DuckDuckGo and nothing of what was searched for;
+#   - search: Syndeo > Settings… offers DuckDuckGo, Brave Search and Off,
+#     with Off shown before anyone chooses, and a word then refused with
+#     Syndeo's own page while the proxy's count does not move; Brave Search
+#     and Off, chosen, are kept, and with Off a word is refused the same way;
+#     a stored Google, Bing or Startpage, offered until 0.3.0, is shown as
+#     Off, left stored as it was, and a word is refused with a page saying
+#     searches were not moved to another engine; with DuckDuckGo, words
+#     typed, and the field then left, send nothing, and Return opens
+#     DuckDuckGo's fixed https address with them encoded, through the proxy;
+#     the log says a search was made with DuckDuckGo and nothing of what was
+#     searched for;
 #   - nothing of a visited page's path or query is in the app's log or its
 #     proxy's, for a page that opened and one whose host does not exist, nor
 #     the query of any example.com page opened;
@@ -908,29 +912,63 @@ setting() {
   if value="$(defaults read "$ID" "$1" 2>/dev/null)"; then printf "'%s'" "$value"; else printf 'not set'; fi
 }
 
-# searching LOG: Settings offers the six choices, DuckDuckGo chosen before
-# anyone chose; with Off, a word is refused and nothing is sent; with
-# DuckDuckGo, words typed are sent nowhere, and leaving the field sends
-# nothing either, until Return, which opens DuckDuckGo's fixed https address
-# with them encoded, through the proxy; and nothing of what was searched for
-# is in a log.
+# searching LOG: Settings offers DuckDuckGo, Brave Search and Off, and shows
+# Off before anyone chose, since no engine is chosen for anybody: a word is
+# then refused and nothing is sent. Brave Search and Off, chosen, are kept,
+# and with Off a word is refused the same way. A stored Google, Bing or
+# Startpage, offered until 0.3.0, as a Mac that chose one keeps it: Settings
+# shows Off, the stored id is left as it was, and a word is refused with a
+# page saying searches were not moved to another engine, and nothing is
+# sent. With DuckDuckGo, words typed are sent nowhere, and leaving the field
+# sends nothing either, until Return, which opens DuckDuckGo's fixed https
+# address with them encoded, through the proxy; and nothing of what was
+# searched for is in a log.
 searching() {
-  local log="$1" before items said query='syndeo search & test' expected='https://duckduckgo.com/?q=syndeo+search+%26+test'
+  local log="$1" before items said gone word query='syndeo search & test' expected='https://duckduckgo.com/?q=syndeo+search+%26+test'
   must "$(defaults read "$ID" SearchEngine >/dev/null 2>&1 && echo no || echo yes)" "no search engine has been chosen yet" "it is $(setting SearchEngine)"
   settings_open "search"
-  must "$([ "$("$APPCTL" value "$PID" syndeo.search)" = DuckDuckGo ] && echo yes)" \
-    "Settings shows DuckDuckGo as the search engine, before anyone chose one" "it shows '$("$APPCTL" value "$PID" syndeo.search)'"
+  must "$([ "$("$APPCTL" value "$PID" syndeo.search)" = 'Off — Syndeo does not search' ] && echo yes)" \
+    "Settings shows search Off before anyone chose an engine: none is chosen for them" "it shows '$("$APPCTL" value "$PID" syndeo.search)'"
   items="$("$APPCTL" popup-items "$PID" syndeo.search | tr '\n' '|')"
-  must "$([ "$items" = 'DuckDuckGo|Startpage|Brave Search|Google|Bing|Off — Syndeo does not search|' ] && echo yes)" \
-    "it offers DuckDuckGo, Startpage, Brave Search, Google, Bing and Off" "$items"
+  must "$([ "$items" = 'DuckDuckGo|Brave Search|Off — Syndeo does not search|' ] && echo yes)" \
+    "it offers DuckDuckGo, Brave Search and Off, and not Google, Bing or Startpage" "$items"
+  settings_close "search, nothing chosen"
+  counted "before a word, with nothing chosen"
+  before="$COUNTED"
+  visit "bread" "bread" 'does not search' "with nothing chosen, a word is refused by Syndeo's own page, which says it was not sent anywhere"
+  counted "after a word, with nothing chosen"
+  must "$([ -n "$before" ] && [ "$COUNTED" = "$before" ] && echo yes)" "and nothing was sent with nothing chosen: the proxy's count stayed at ${before:-?}" "now ${COUNTED:-?}"
+
+  settings_open "search, choosing"
+  said="$("$APPCTL" pick "$PID" syndeo.search "Brave Search")" || bad "choosing Brave Search" "${said:-appctl pick failed, saying nothing}"
+  if wait_for 5 chosen brave; then ok "choosing Brave Search is kept"; else bad "choosing Brave Search" "the setting is $(setting SearchEngine)"; fi
   said="$("$APPCTL" pick "$PID" syndeo.search "Off — Syndeo does not search")" || bad "choosing Off" "${said:-appctl pick failed, saying nothing}"
   if wait_for 5 chosen off; then ok "choosing Off is kept"; else bad "choosing Off" "the setting is $(setting SearchEngine)"; fi
   settings_close "search off"
   counted "before a word, with search off"
   before="$COUNTED"
-  visit "bread" "bread" 'does not search' "with search off, a word is refused by Syndeo's own page, which says it was not sent anywhere"
+  visit "oat" "oat" 'does not search' "with search off, a word is refused by Syndeo's own page, which says it was not sent anywhere"
   counted "after a word, with search off"
   must "$([ -n "$before" ] && [ "$COUNTED" = "$before" ] && echo yes)" "and nothing was sent: the proxy's count stayed at ${before:-?}" "now ${COUNTED:-?}"
+
+  # Google, Bing and Startpage, offered until 0.3.0, as a Mac that chose
+  # one keeps them: each reads as Off, so words go to no engine nobody
+  # chose, and the page says so.
+  for gone in google bing startpage; do
+    word="rye$gone"
+    defaults write "$ID" SearchEngine "$gone"
+    settings_open "search stored as $gone"
+    must "$([ "$("$APPCTL" value "$PID" syndeo.search)" = 'Off — Syndeo does not search' ] && echo yes)" \
+      "a stored $gone, no longer offered, shows as Off" "it shows '$("$APPCTL" value "$PID" syndeo.search)'"
+    settings_close "search stored as $gone"
+    counted "before a word, with $gone stored"
+    before="$COUNTED"
+    visit "$word" "$word" 'were not moved to another engine' \
+      "with $gone stored, a word is refused by Syndeo's own page, which says searches were not moved to another engine"
+    counted "after a word, with $gone stored"
+    must "$([ -n "$before" ] && [ "$COUNTED" = "$before" ] && echo yes)" "and nothing was sent with $gone stored: the proxy's count stayed at ${before:-?}" "now ${COUNTED:-?}"
+    must "$(chosen "$gone" && echo yes)" "and the stored $gone is left as it was, not rewritten to another engine" "it is $(setting SearchEngine)"
+  done
 
   settings_open "search on"
   said="$("$APPCTL" pick "$PID" syndeo.search "DuckDuckGo")" || bad "choosing DuckDuckGo" "${said:-appctl pick failed, saying nothing}"

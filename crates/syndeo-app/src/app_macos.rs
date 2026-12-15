@@ -1717,17 +1717,24 @@ impl AppDelegate {
 
     /// The start page, saying what typing words there does now.
     fn first_launch_page(&self) -> String {
-        start_page(settings_macos::search())
+        start_page(settings_macos::search(), settings_macos::withdrawn())
     }
 }
 
-/// The start page, for `search`.
-fn start_page(search: Search) -> String {
-    let words = match search {
-        Search::Off => "Search is off, so words you type there are not sent anywhere. To \
-                        search from there, choose a search engine in Syndeo > Settings."
+/// The start page, for `search`; `withdrawn` names the engine a person chose
+/// that Syndeo no longer offers, when that is why search is off.
+fn start_page(search: Search, withdrawn: Option<&str>) -> String {
+    let words = match (search, withdrawn) {
+        (Search::Off, Some(name)) => format!(
+            "Search is off: {name}, which you chose, is no longer offered, and your searches \
+             were not moved to another engine. Words you type there are not sent anywhere. To \
+             search from there, choose a search engine in Syndeo > Settings."
+        ),
+        (Search::Off, None) => "Search is off, so words you type there are not sent anywhere. \
+                                To search from there, choose a search engine in Syndeo > \
+                                Settings."
             .to_string(),
-        engine => format!(
+        (engine, _) => format!(
             "Words you type there are searched for with {} when you press Return, and \
              nothing is sent while you type. Choose another search engine, or none, in \
              Syndeo > Settings.",
@@ -2316,15 +2323,24 @@ yJpRaKsz2Azv7maKpleZREReLU9u1UnLsw==
     #[test]
     fn the_start_page_says_what_typing_words_does_now() {
         assert!(FIRST_LAUNCH.contains("{{SEARCH}}"));
-        let on = start_page(Search::DuckDuckGo);
+        let on = start_page(Search::DuckDuckGo, None);
         assert!(
             on.contains("searched for with DuckDuckGo when you press Return"),
             "{on}"
         );
-        let off = start_page(Search::Off);
+        let off = start_page(Search::Off, None);
         assert!(off.contains("Search is off"), "{off}");
         assert!(!off.contains("{{"), "{off}");
         assert!(off.contains(address::PAGE_STYLE), "{off}");
+        // A person who chose an engine Syndeo no longer offers is told so,
+        // by name, and that nothing went to another engine instead.
+        let gone = start_page(Search::Off, Search::withdrawn(Some("startpage")));
+        assert!(
+            gone.contains("Search is off: Startpage, which you chose, is no longer offered"),
+            "{gone}"
+        );
+        assert!(gone.contains("not moved to another engine"), "{gone}");
+        assert!(!off.contains("no longer offered"), "{off}");
     }
 
     /// The start page says secure pages need nothing from the keychain, and
@@ -2332,7 +2348,7 @@ yJpRaKsz2Azv7maKpleZREReLU9u1UnLsw==
     /// authority needs trusting.
     #[test]
     fn the_start_page_asks_for_no_trust_and_claims_no_more_than_was_measured() {
-        let page = start_page(Search::DuckDuckGo);
+        let page = start_page(Search::DuckDuckGo, None);
         assert!(page.contains("Nothing is added to your keychain"), "{page}");
         assert!(page.contains("Direct — not cached by Syndeo"), "{page}");
         assert!(page.contains("Local — not cached by Syndeo"), "{page}");
@@ -2359,7 +2375,7 @@ yJpRaKsz2Azv7maKpleZREReLU9u1UnLsw==
     /// sidebar.
     #[test]
     fn the_start_page_says_where_the_address_field_is() {
-        let page = start_page(Search::DuckDuckGo);
+        let page = start_page(Search::DuckDuckGo, None);
         assert!(
             page.contains(
                 "Type a web address in the address field, at the top of the sidebar on the \
@@ -2378,7 +2394,7 @@ yJpRaKsz2Azv7maKpleZREReLU9u1UnLsw==
     /// the sentence cannot quietly stop being true.
     #[test]
     fn the_start_page_says_webrtc_goes_around_syndeo() {
-        let page = start_page(Search::DuckDuckGo);
+        let page = start_page(Search::DuckDuckGo, None);
         assert!(
             page.contains(
                 "<li id=\"webrtc\"><b>WebRTC media and peer connections connect directly and are \
@@ -2394,7 +2410,7 @@ yJpRaKsz2Azv7maKpleZREReLU9u1UnLsw==
     /// that way (#66), though Syndeo.app is signed and notarized.
     #[test]
     fn the_start_page_says_the_keystore_is_left_out_not_code_signing() {
-        let page = start_page(Search::DuckDuckGo);
+        let page = start_page(Search::DuckDuckGo, None);
         assert!(
             page.contains(
                 "This app does not yet include Syndeo’s identity keystore or tools for signing \
