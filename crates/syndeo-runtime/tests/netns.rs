@@ -51,7 +51,9 @@ own, other, site = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 print(json.dumps({
     "uid": os.getuid(),
     "net": os.readlink("/proc/self/ns/net"),
-    "interfaces": sorted(os.listdir("/sys/class/net")),
+    # Asked of its own namespace (netlink). /sys/class/net would show the
+    # devices of whoever mounted /sys.
+    "interfaces": sorted(name for _, name in socket.if_nameindex()),
     "own_proxy": connect("127.0.0.1", own),
     "other_proxy": connect("127.0.0.1", other),
     "host_site": connect("127.0.0.1", site),
