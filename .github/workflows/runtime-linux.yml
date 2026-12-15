@@ -65,6 +65,16 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: python3 -I ci/runtime/check-triggers.py
+      # Crates docs/dependency-policy.md keeps out of the runtime must not
+      # reach it by any path, for any target. (ring is an open item there.)
+      - name: no excluded crate in the runtime's dependencies
+        run: |
+          tree=$(cargo tree -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach -e normal,build --locked --target all --prefix none)
+          found=0
+          for c in simd-adler32 zerocopy zerocopy-derive aws-lc-rs aws-lc-sys zstd-sys mozangle skrifa read-fonts font-types brotli brotli-decompressor; do
+            if grep -q "^$c v" <<<"$tree"; then echo "::error::$c is in the runtime's dependencies"; found=1; fi
+          done
+          exit $found
       - run: cargo clippy -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --all-targets --locked -- -D warnings
       - run: cargo clippy -p syndeo-runtime --features fault-injection --all-targets --locked -- -D warnings
       - run: cargo test -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --locked

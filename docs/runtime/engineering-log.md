@@ -545,6 +545,11 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
 
   Not covered: the viewport fence from the viewer's side, since the mock's
   viewport never changes.
+- **A guard in the runtime's CI** fails if any crate that the policy keeps
+  out of the runtime (simd-adler32, zerocopy, aws-lc, zstd-sys, mozangle,
+  the font crates, brotli) reaches its dependencies by any path, for any
+  target. It passed on this tree, and failed on a copy with miniz_oxide's
+  `simd` feature turned on.
 - **What this does not show:** anything about a browser, frame rate or
   latency, viewport changes (the mock's never changes), touch and IME
   input, or a person-facing interface. The native clients are to carry the
