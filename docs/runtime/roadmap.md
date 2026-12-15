@@ -20,10 +20,12 @@ browser.
 
 ## The next steps, in order
 
-1. **The engine stays open.** The owner admits no exceptions for
-   components the dependency policy excludes. WPE WebKit and WebKitGTK are
-   therefore not permitted (ADR 0005), and Gecko is being assessed against
-   the same policy.
+1. **The engine stays open, and no assessed engine can fill it.** The owner
+   admits no exceptions for Google components, and no major engine fork.
+   Under those terms, WPE WebKit, WebKitGTK, Gecko, Ladybird and Servo are
+   all excluded (ADR 0005). Each requires excluded components in its core,
+   with no build option to remove them. The estimates below cannot start
+   until that changes.
 2. **Work that needs no engine continues:**
    - Swift and Kotlin clients;
    - authorization boundaries, and resource and connection limits;

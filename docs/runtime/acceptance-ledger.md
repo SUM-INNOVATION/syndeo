@@ -25,8 +25,8 @@ Dated 2026-12-13, branch `runtime/phase0`.
 **No item is browser-executed, and none can be yet.** The Chromium backend
 was removed on 2026-12-13 by an architecture constraint: Syndeo does not
 install, download, bundle or depend on Chromium, Chrome, Chrome for
-Testing or CEF. The candidate engines are assessed in ADR 0005; none is
-permitted yet. That is the blocker, #83. The mock engine's results never
+Testing or CEF. The candidate engines are assessed in ADR 0005, and none
+meets the dependency policy in any maintained configuration. That is the blocker, #83. The mock engine's results never
 count as browser results.
 
 Test files cited below:

@@ -344,3 +344,22 @@ The two restored records are unchanged, and every check runs with
 - **Estimates.** `roadmap.md` now has separate estimates for first launch,
   API integration, visualization and input (with the viewer), isolation, and
   hardening. They total 16–33 weeks. That is not a schedule.
+
+### The engine assessment (ADR 0005)
+- **Gecko was added, and all candidates were re-cited at immutable refs.**
+  - Gecko at Firefox ESR 153.9, `ddb95fa1`.
+  - WPE WebKit 2.54.4 at `eee64692`; WebKitGTK 2.54.4 at `9b6e0c31`.
+  - Ladybird at `7ccae80e`; Servo at 0.5.0.
+- **Sources only.** Nothing was installed, built or run. The key build-file
+  lines were checked again by hand at those commits.
+- **Result:** none has a maintained configuration that meets the
+  dependency policy.
+  - Gecko's Google components and imported Chromium/V8 code sit in its 2D
+    graphics, RegExp engine, IPC and seccomp sandbox, and no build option
+    removes them.
+  - A Gecko build with every removable item removed loses WebRTC and media
+    capture, crash reports, the updater and DRM, and still fails.
+- **A correction.** The earlier text said WebKit forces Skia on. It
+  defaults Skia on, and with Cairo set off Skia is the only 2D backend.
+- **Option 1, no Linux browser for now, stands.**
+

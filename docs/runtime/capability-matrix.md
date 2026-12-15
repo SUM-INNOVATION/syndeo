@@ -45,5 +45,7 @@ ADR 0005 records what each candidate engine offers against it.
 |---|---|---|
 | Mock | implemented, contract-tested; **not a browser** | `crates/syndeo-runtime/src/mock.rs` |
 | Chromium | **removed** 2026-12-13 (architecture constraint); never ran | ADR 0001 (withdrawn) |
-| WebKitGTK, WPE WebKit | candidates, **not selected**; assessed against these requirements and the dependency policy | ADR 0005 |
-| Servo (`syndeo-servo`) | existing embedding documented unsafe for untrusted sites; not a shortcut to production | ADR 0005 |
+| WebKitGTK, WPE WebKit 2.54.4 | **not permitted**: upstream requires WebP, and Skia is the only 2D backend | ADR 0005 |
+| Gecko (Firefox ESR 153.9) | **not permitted**: Google components and imported Chromium/V8 code in core subsystems, none removable by a build option | ADR 0005 |
+| Ladybird | **not permitted**: requires Skia, ANGLE, libwebp and more | ADR 0005 |
+| Servo 0.5 (`syndeo-servo`) | **not permitted**: requires ANGLE, fontations and brotli; the existing embedding is also documented unsafe for untrusted sites | ADR 0005 |
