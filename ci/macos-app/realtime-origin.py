@@ -30,8 +30,8 @@ proxy.
                              RT-RTC-<token>: whether RTCPeerConnection exists;
                              the ICE candidates a data channel's offer
                              gathers, by type, with STUN at <addr> and
-                             127.0.0.1 on this port and at
-                             stun.l.google.com:19302; and whether two
+                             127.0.0.1 on this port (this server's own; no
+                             public STUN server); and whether two
                              connections in the page connect and pass a
                              message, and by which candidates; then
                              RT-DONE-<token>.
@@ -225,7 +225,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 socket.inet_aton(lan)
             except OSError:
                 lan = ""
-            stuns = ([f"{lan}:{port}"] if lan else []) + [f"127.0.0.1:{port}", "stun.l.google.com:19302"]
+            stuns = ([f"{lan}:{port}"] if lan else []) + [f"127.0.0.1:{port}"]
             return self.page(RTC_PAGE.format(t=html.escape(t), tj=json.dumps(t), stunsj=json.dumps(stuns)))
         self.send_response(404)
         self.send_header("Cache-Control", "no-store")
