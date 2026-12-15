@@ -83,7 +83,8 @@ application:  complete_session / delete_session
 idempotency and persistence rules with a deterministic fake page:
 - a `/form` with fields;
 - a `/done` page;
-- `mock-frame-N` frames.
+- frames that are synthetic test cards: PNG, labelled `SYNTHETIC FRAME -
+  NO BROWSER`, showing the last pointer position received (`viewer.md`).
 
 It declares fewer capabilities, and the missing ones return
 `unsupported_capability`. Its responses say `engine.name == "mock"` and

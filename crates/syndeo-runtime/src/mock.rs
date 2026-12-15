@@ -1,14 +1,16 @@
 //! A deterministic stand-in engine, for SDK and API contract tests on hosts
-//! without a browser. It models one synthetic site in memory; it renders
-//! nothing, runs no script and makes no network connection. Results obtained
-//! with it say nothing about a real browser, and it reports itself as
-//! `mock`, unsandboxed, everywhere.
+//! without a browser. It models one synthetic site in memory; it runs no
+//! script and makes no network connection. Its frames are synthetic test
+//! cards labelled as such (`synthetic.rs`), not renderings of its site.
+//! Results obtained with it say nothing about a real browser, and it
+//! reports itself as `mock`, unsandboxed, everywhere.
 //!
 //! The site: `/form` has a name, an email, a plan select, a consent checkbox,
 //! a passphrase (password) field and a Submit button that goes to `/done`.
 //! Any other path is a page that says its path.
 
 use crate::engine::{partial, Engine, Fence, Frame, Page, Snapshot, StartSpec};
+use crate::synthetic;
 use async_trait::async_trait;
 use base64::Engine as _;
 use std::collections::HashMap;
@@ -74,6 +76,7 @@ impl Engine for MockEngine {
             exit: Notify::new(),
             seq: AtomicU64::new(0),
             cast: Mutex::new(None),
+            card: Arc::new(Mutex::new(synthetic::Card::default())),
         });
         self.pages
             .lock()
@@ -203,6 +206,8 @@ pub struct MockPage {
     exit: Notify,
     seq: AtomicU64,
     cast: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// What the next synthetic frame shows.
+    card: Arc<Mutex<synthetic::Card>>,
 }
 
 impl MockPage {
@@ -680,8 +685,9 @@ impl Page for MockPage {
     async fn pointer(&self, events: &[PointerEvent], fence: Fence<'_>) -> Result<u32, ApiError> {
         received("pointer");
         self.alive()?;
-        for (i, _) in events.iter().enumerate() {
+        for (i, ev) in events.iter().enumerate() {
             fence().map_err(|e| partial(e, i as u32, events.len() as u32))?;
+            self.card.lock().unwrap().pointer = Some((ev.x, ev.y));
         }
         Ok(events.len() as u32)
     }
@@ -730,19 +736,32 @@ impl Page for MockPage {
         }
         let interval = Duration::from_millis(1000 / u64::from(max_fps.clamp(1, 30)));
         let start = self.seq.load(Ordering::SeqCst);
+        let card = self.card.clone();
         *cast = Some(tokio::spawn(async move {
             let mut seq = start;
+            // Encoded again only when what it shows changes.
+            let mut last: Option<(synthetic::Card, Arc<String>)> = None;
             loop {
                 seq += 1;
-                let data =
-                    base64::engine::general_purpose::STANDARD.encode(format!("mock-frame-{seq}"));
+                let now = *card.lock().unwrap();
+                let data = match &last {
+                    Some((shown, data)) if *shown == now => data.clone(),
+                    _ => {
+                        let data = Arc::new(
+                            base64::engine::general_purpose::STANDARD
+                                .encode(synthetic::render(&now)),
+                        );
+                        last = Some((now, data.clone()));
+                        data
+                    }
+                };
                 frames.send_replace(Some(Frame {
                     seq,
                     viewport_revision: 1,
-                    width: 1,
-                    height: 1,
-                    format: ImageFormat::Jpeg,
-                    data: Arc::new(data),
+                    width: synthetic::WIDTH,
+                    height: synthetic::HEIGHT,
+                    format: ImageFormat::Png,
+                    data,
                 }));
                 tokio::time::sleep(interval).await;
             }

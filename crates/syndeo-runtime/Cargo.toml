@@ -49,6 +49,11 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 url.workspace = true
 libc = "0.2"
+# PNG for the synthetic frame source. miniz_oxide without its `simd`
+# feature, which would bring simd-adler32 (code converted from Chromium's
+# zlib; docs/dependency-policy.md). crc32fast for chunk checksums.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+crc32fast = "1.5"
 
 [dev-dependencies]
 syndeo-runtime-client.workspace = true
