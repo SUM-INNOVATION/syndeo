@@ -997,7 +997,7 @@ of hours.
 
 1. **Cache crate standalone**, with an RFC 9111 conformance suite, a redb index
    and content-addressed blobs. No browser. — *done*
-2. **Wrap it in a local intercepting proxy.** Point ordinary Chrome at it. Measure
+2. **Wrap it in a local intercepting proxy.** Point an ordinary browser at it. Measure
    hit rate and dedupe ratio on real traffic. This is the go/no-go. — *done*
 3. **Net process**: hyper, rustls, the cache behind a fetch API. Still no
    browser. — *done, including HTTP/3 over QUIC behind `Alt-Svc`*
@@ -1094,15 +1094,18 @@ in and the fallback to `python3` is what actually decides the version.
 
 ```sh
 syndeo-proxy ca --trust                  # once: it asks first, then macOS asks for your password
-syndeo-webkit https://www.youtube.com/watch?v=wXtngLBkK4Q
+syndeo-webkit https://framatube.org/w/kkGMgK9ZtnKfYAgnEtQxbv
 ```
+
+That is "What is PeerTube?", on Framasoft's PeerTube, which streams it as
+HLS through Media Source Extensions.
 
 On a Mac, [Syndeo.app](#syndeoapp) is the browser to use, and it needs no
 trust step. `syndeo-webkit` is the command-line one, and it does.
 
 macOS only. This is the one that plays video: WebKit for the engine, so Media
 Source Extensions and adaptive streaming work, with its HTTP and HTTPS loads —
-the DASH segments included — going through `syndeo-proxy` into our own cache,
+the media segments included — going through `syndeo-proxy` into our own cache,
 except loads of localhost and loopback addresses, which WebKit was seen to
 make directly. It starts that proxy itself, on a port the system picks, and
 stops it again however it exits. That proxy answers only this browser: every
@@ -1208,9 +1211,16 @@ Three limits are involved, and none stands in for another:
 syndeo-proxy ca            # prints the authority path and how to trust it
 syndeo-proxy run           # listens on 127.0.0.1:8899
 
-/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome \
-  --proxy-server=http://127.0.0.1:8899 --user-data-dir=/tmp/syndeo-measure
+# Any client that takes a proxy. curl needs the authority certificate:
+# the path `syndeo-proxy ca` prints after "authority certificate:". The
+# one below is the default; with SYNDEO_HOME set, use the printed one.
+curl --proxy http://127.0.0.1:8899 --cacert "$HOME/.syndeo/proxy/syndeo-ca.pem" https://www.wikipedia.org/
 ```
+
+A browser measures the same way: set its HTTP and HTTPS proxy to
+127.0.0.1:8899, with the authority trusted (`syndeo-proxy ca --trust` on a
+Mac). Syndeo.app and `syndeo-webkit` already send their loads through a proxy
+of their own, with its statistics at the same address.
 
 Every response carries `x-syndeo-source`: `cache`, `revalidated`, `origin`,
 `peer`, `stale-on-error`, or `pass-through`. Statistics are at
