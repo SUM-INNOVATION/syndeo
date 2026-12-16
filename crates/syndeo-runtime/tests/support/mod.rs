@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod fixture;
+pub mod tls;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};

@@ -32,7 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # Each workflow, and what it watches beyond the runtime's own closure.
 WORKFLOWS = {
     ".github/workflows/runtime-linux.yml": [],
-    ".github/workflows/runtime-clients.yml": ["clients/swift/**"],
+    ".github/workflows/runtime-clients.yml": ["clients/swift/**", "clients/java/**"],
 }
 RUNTIME = ["syndeo-runtime", "syndeo-runtime-core", "syndeo-runtime-client", "syndeo-reach"]
 ALWAYS = ["Cargo.toml", "Cargo.lock", "ci/runtime/**"]
