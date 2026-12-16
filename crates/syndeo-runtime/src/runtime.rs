@@ -304,6 +304,11 @@ impl Session {
         }
     }
 
+    /// Whether the session is in a terminal phase.
+    fn has_ended(&self) -> bool {
+        self.inner.lock().unwrap().control.phase().is_terminal()
+    }
+
     fn observation_allowed(&self, caller: &Caller) -> bool {
         self.inner
             .lock()
@@ -2379,6 +2384,12 @@ impl Runtime {
                         let frame = frames.borrow_and_update().clone();
                         let Some(f) = frame else { continue };
                         let _gate = s.gate.read().await;
+                        // The session's end is `ended` for every subscriber,
+                        // whoever may no longer observe after it.
+                        if s.has_ended() {
+                            let _ = tx.try_send(event(&StreamMessage::Ended));
+                            break;
+                        }
                         if !s.observation_allowed(&p.caller) || revoke.borrow().is_some() || !rt.auth.still_valid(&p) {
                             let _ = tx.try_send(event(&StreamMessage::Revoked { reason: "observation is not allowed now".into() }));
                             break;
@@ -2395,12 +2406,12 @@ impl Runtime {
                     v = control.recv() => {
                         match v {
                             Ok(view) => {
-                                if !s.observation_allowed(&p.caller) {
-                                    let _ = tx.try_send(event(&StreamMessage::Revoked { reason: "observation is not allowed now".into() }));
+                                if view.phase.is_terminal() || s.has_ended() {
+                                    let _ = tx.try_send(event(&StreamMessage::Ended));
                                     break;
                                 }
-                                if view.phase.is_terminal() {
-                                    let _ = tx.try_send(event(&StreamMessage::Ended));
+                                if !s.observation_allowed(&p.caller) {
+                                    let _ = tx.try_send(event(&StreamMessage::Revoked { reason: "observation is not allowed now".into() }));
                                     break;
                                 }
                                 let _ = tx.try_send(event(&StreamMessage::Control { control: view }));

@@ -776,6 +776,78 @@ async fn stream_tickets_are_bounded_and_single_use() {
     );
 }
 
+/// Completing the task ends every stream with `ended`: the agent's and the
+/// application's as well as the person's. `revoked` is for private mode and
+/// permission changes, and completion is neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn completion_ends_every_stream() {
+    let server = Server::start("mock", vec![]);
+    let app = &server.a.app;
+    let s = new_session(app, ProfileKind::Ephemeral).await;
+    let agent = server
+        .actor(
+            ActorKind::Agent,
+            "act_agent1",
+            AGENT_SCOPES,
+            Some(vec![s.clone()]),
+        )
+        .await;
+    let human = server
+        .actor(
+            ActorKind::Human,
+            "act_person1",
+            HUMAN_SCOPES,
+            Some(vec![s.clone()]),
+        )
+        .await;
+    app.assign(&s, &ActorId::parse("act_agent1").unwrap())
+        .await
+        .unwrap();
+
+    let mut streams = Vec::new();
+    for (who, c) in [("agent", &agent), ("person", &human), ("application", app)] {
+        let ticket = c.start_stream(&s, 10).await.unwrap();
+        let mut events = Box::pin(c.events(&ticket.events_path).await.unwrap());
+        let first = tokio::time::timeout(Duration::from_secs(10), events.next())
+            .await
+            .unwrap_or_else(|_| panic!("{who}: no first event"));
+        assert!(
+            matches!(first, Some(Ok(StreamMessage::Control { .. }))),
+            "{who}: {first:?}"
+        );
+        streams.push((who, events));
+    }
+
+    let done = app
+        .call("complete_session", &[("session", s.as_str())], None, None)
+        .await
+        .unwrap();
+    assert_eq!(done.status, 200);
+
+    for (who, mut events) in streams {
+        let last = loop {
+            match tokio::time::timeout(Duration::from_secs(10), events.next()).await {
+                Ok(Some(Ok(StreamMessage::Frame { .. } | StreamMessage::Control { .. }))) => {
+                    continue
+                }
+                Ok(other) => break other,
+                Err(_) => panic!("{who}: the stream neither ended nor closed within 10 s"),
+            }
+        };
+        assert!(
+            matches!(last, Some(Ok(StreamMessage::Ended))),
+            "{who}: the stream's last event was {last:?}, not ended"
+        );
+        assert!(
+            matches!(
+                tokio::time::timeout(Duration::from_secs(5), events.next()).await,
+                Ok(None)
+            ),
+            "{who}: the stream closes after ended"
+        );
+    }
+}
+
 /// A deletion or a creation cut short by a crash is finished or undone at
 /// the next start: a deleted session never comes back with its profile, and
 /// a directory no caller was told about does not linger.
