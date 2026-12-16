@@ -1,0 +1,61 @@
+[package]
+name = "syndeo-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The browser runtime server: isolated browser sessions behind a versioned API, with exclusive control, private mode and an egress policy"
+
+[[bin]]
+name = "syndeo-runtime"
+path = "src/main.rs"
+
+[features]
+# Test builds only: storage faults at chosen stages of a durable write, and a
+# log of what reaches the mock engine. Never in a release build.
+fault-injection = []
+
+[[test]]
+name = "persistence_faults"
+required-features = ["fault-injection"]
+
+[dependencies]
+syndeo-runtime-core.workspace = true
+# Only for `reach::is_public`, the reviewed address classifier.
+syndeo-reach.workspace = true
+
+tokio.workspace = true
+futures.workspace = true
+bytes.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pemfile.workspace = true
+async-trait.workspace = true
+
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+# The operating system's random source, directly (not `rand`, whose ChaCha
+# backend brings `zerocopy`).
+getrandom = "0.3"
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+url.workspace = true
+libc = "0.2"
+# PNG for the synthetic frame source. miniz_oxide without its `simd`
+# feature, which would bring simd-adler32 (code converted from Chromium's
+# zlib; docs/dependency-policy.md). crc32fast for chunk checksums.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+crc32fast = "1.5"
+
+[dev-dependencies]
+syndeo-runtime-client.workspace = true
+tempfile = "3"
+rcgen.workspace = true

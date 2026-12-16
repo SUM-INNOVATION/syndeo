@@ -1,0 +1,114 @@
+# The browser runtime on Linux, beyond what ci.yml covers: its unit and
+# contract tests on ARM64 (ci.yml runs them on x86-64 and macOS), and a
+# reproducibility check of the server binary.
+#
+# No browser is installed or run here. The contract tests use the
+# deterministic mock engine, which is not a browser; the real-browser
+# requirements (tests/browser.rs, tests/bench.rs) stay ignored, because no
+# browser backend is permitted yet (docs/runtime/adr/0005).
+#
+# No secrets and no environment: this runs on pull requests.
+name: runtime-linux
+
+# Both triggers watch the same paths: the runtime's crates and every
+# workspace crate they build from, the workspace manifest and lock file, this
+# workflow and its scripts, and syndeo-net, which re-exports the runtime's
+# address classifier. ci/runtime/check-triggers.py fails the job if the two
+# lists differ or miss any of these.
+on:
+  pull_request:
+    paths:
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-linux.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  push:
+    branches: [main]
+    paths:
+      - "crates/syndeo-runtime/**"
+      - "crates/syndeo-runtime-core/**"
+      - "crates/syndeo-runtime-client/**"
+      - "crates/syndeo-reach/**"
+      - "crates/syndeo-net/**"
+      - "ci/runtime/**"
+      - ".github/workflows/runtime-linux.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 3
+  RUST_BACKTRACE: 1
+
+jobs:
+  contract:
+    name: contract tests (linux-aarch64, mock engine)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -I ci/runtime/check-triggers.py
+      # Crates docs/dependency-policy.md keeps out of the runtime must not
+      # reach it by any path, for any target. (ring is an open item there.)
+      - name: no excluded crate in the runtime's dependencies
+        run: |
+          tree=$(cargo tree -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach -e normal,build --locked --target all --prefix none)
+          found=0
+          for c in simd-adler32 zerocopy zerocopy-derive aws-lc-rs aws-lc-sys zstd-sys mozangle skrifa read-fonts font-types brotli brotli-decompressor; do
+            if grep -q "^$c v" <<<"$tree"; then echo "::error::$c is in the runtime's dependencies"; found=1; fi
+          done
+          exit $found
+      - run: cargo clippy -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --all-targets --locked -- -D warnings
+      - run: cargo clippy -p syndeo-runtime --features fault-injection --all-targets --locked -- -D warnings
+      # Ubuntu 24.04 lets a program make unprivileged user namespaces only if
+      # its AppArmor profile allows it, as a deployment's profile would
+      # (docs/runtime/deployment.md). The runtime's binary makes the
+      # namespaces; processes only join them. The system-wide setting is
+      # left as it is.
+      - name: an AppArmor profile that lets the built runtime make user namespaces
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ] && [ "$(cat "$f")" = 1 ]; then
+            echo "unprivileged user namespaces are restricted; loading a profile for the runtime"
+            sudo tee /etc/apparmor.d/syndeo-runtime-ci >/dev/null <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile syndeo-runtime-ci $PWD/target/debug/syndeo-runtime flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -r /etc/apparmor.d/syndeo-runtime-ci
+            sudo aa-status 2>/dev/null | grep -F syndeo-runtime-ci
+          else
+            echo "unprivileged user namespaces are not restricted here ($f: $(cat "$f" 2>/dev/null || echo absent))"
+          fi
+      - run: cargo test -p syndeo-runtime -p syndeo-runtime-core -p syndeo-runtime-client -p syndeo-reach --locked
+      # Storage faults at each stage of a durable write; only a test build
+      # has the hooks.
+      - run: cargo test -p syndeo-runtime --features fault-injection --test persistence_faults --locked
+
+  reproducible:
+    name: reproducible build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ci/runtime/reproducible-build.sh "$RUNNER_TEMP/repro"

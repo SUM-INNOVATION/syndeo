@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/syndeo-cache", "crates/syndeo-net", "crates/syndeo-proxy", "crates/syndeo-ipc", "crates/syndeo-keystore", "crates/syndeo-dom", "crates/syndeo-agent", "crates/syndeo-shell", "crates/syndeo-peer", "crates/syndeo-ui", "crates/syndeo-servo", "crates/syndeo-webkit", "crates/syndeo-app"]
+members = ["crates/syndeo-cache", "crates/syndeo-net", "crates/syndeo-proxy", "crates/syndeo-ipc", "crates/syndeo-keystore", "crates/syndeo-dom", "crates/syndeo-agent", "crates/syndeo-shell", "crates/syndeo-peer", "crates/syndeo-ui", "crates/syndeo-servo", "crates/syndeo-webkit", "crates/syndeo-app", "crates/syndeo-runtime-core", "crates/syndeo-runtime", "crates/syndeo-runtime-client", "crates/syndeo-reach"]
 
 [workspace.package]
 version = "0.3.0"
@@ -17,6 +17,9 @@ syndeo-dom = { path = "crates/syndeo-dom", version = "0.3.0" }
 syndeo-peer = { path = "crates/syndeo-peer", version = "0.3.0" }
 syndeo-shell = { path = "crates/syndeo-shell", version = "0.3.0" }
 syndeo-webkit = { path = "crates/syndeo-webkit", version = "0.3.0" }
+syndeo-reach = { path = "crates/syndeo-reach", version = "0.3.0" }
+syndeo-runtime-core = { path = "crates/syndeo-runtime-core", version = "0.3.0" }
+syndeo-runtime-client = { path = "crates/syndeo-runtime-client", version = "0.3.0" }
 
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "sync", "time", "process", "signal"] }
 tokio-util = { version = "0.7", features = ["codec"] }
