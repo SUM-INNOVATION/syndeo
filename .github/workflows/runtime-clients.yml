@@ -132,6 +132,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: python3 -I ci/runtime/check-triggers.py
       - run: python3 -I ci/runtime/java-mutants.py --check .
+      # The matcher's own tests: what counts as a mutant caught, and what does not.
+      - run: python3 -I -B ci/runtime/test_java_mutants.py
       - name: Pinned JDK 21
         run: |
           set -euo pipefail

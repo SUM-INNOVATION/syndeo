@@ -206,8 +206,9 @@ tests and `LiveTest` on each JDK. It fails unless, on every JDK:
 - `LiveTest.java` declares exactly the live tests the harness requires;
 - nothing was skipped or aborted;
 - every required live test passed;
-- JUnit's Kotlin-compiled classes, and Kotlin's own, were not loaded. JUnit
-  runs with the JVM's class-loading log.
+- none of JUnit's Kotlin-compiled classes (ten are present in its jar), and
+  no class of Kotlin's own, was loaded. JUnit runs with the JVM's
+  class-loading log.
 
 Without a runtime, `build.py test --live` fails rather than skipping.
 
@@ -219,3 +220,7 @@ suite on JDK 21. Each mutant must be caught by the assertion named for it:
 - private mode's revocation;
 - completion reported as ended;
 - the harness's requirement that the live tests run.
+
+Each mutant lists every test failure it causes, each pinned to its
+assertion. A failure that is not listed, or a listed one missing, means it
+was not caught. `ci/runtime/test_java_mutants.py` tests that matcher.

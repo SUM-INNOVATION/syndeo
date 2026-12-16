@@ -38,7 +38,7 @@ talks to runs separately, on a server.
 
 | File | What | License |
 |---|---|---|
-| junit-platform-console-standalone-6.1.3.jar | JUnit 6 and its console launcher | EPL-2.0. It bundles JUnit 4.13.2 (EPL-1.0), Hamcrest 1.3 (BSD-3-Clause), opentest4j and apiguardian (Apache-2.0), open-test-reporting (Apache-2.0), picocli (Apache-2.0) and FastCSV (MIT). |
+| junit-platform-console-standalone-6.1.3.jar | JUnit 6 and its console launcher | EPL-2.0. It bundles JUnit 4.13.2 (EPL-1.0), Hamcrest 1.3 (BSD-3-Clause), opentest4j and apiguardian (Apache-2.0), open-test-reporting (Apache-2.0), picocli (Apache-2.0) and FastCSV (MIT). It also holds ten classes JUnit compiled from Kotlin, and no Kotlin library. They are present in the jar. The tests load none of them, which CI checks on every run. |
 
 The JDKs CI builds and tests with are Azul Zulu builds of OpenJDK 17 and 21
 (GPL-2.0 with the Classpath Exception). They are not part of the SDK.

@@ -699,8 +699,11 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
     keepalives).
 - **Dependencies** (`dependency-policy.md`):
   - Jackson 3 for JSON (tree model only).
-  - JUnit 6 for tests. Its jar holds two Kotlin-compiled helper classes
-    without the Kotlin library; this is recorded as open.
+  - JUnit 6 for tests. Its jar holds ten Kotlin-compiled classes and no
+    Kotlin library. (Written here first as two, counting only the two
+    top-level classes; corrected 2026-12-16.) They were assessed narrowly
+    on 2026-12-15: ten present in the jar, none loaded
+    (`dependency-policy.md`).
   - Azul's Zulu JDK 17 and 21 for CI. Temurin is not used: Adoptium lists
     Microsoft as a strategic member.
   - No Maven (its core depends on Guice and Guava) and no Gradle.
@@ -772,7 +775,7 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
 ## 2026-12-15, later: the Java SDK with Java alone, Java mutants, JUnit's Kotlin classes
 
 What changed, on draft #89. This section was written before the change's
-one CI run; the run's results are in #89's description.
+one CI run; the run's results are in the next section.
 
 - **Building and using the SDK needs only Java.**
   - `clients/java/BuildSdk.java` runs with the JDK's source launcher and
@@ -821,8 +824,8 @@ one CI run; the run's results are in #89's description.
 
   | Mutant | What it breaks | Must be caught by |
   |---|---|---|
-  | `chain-unverified` | any certificate chain accepted | `otherAuthoritiesAreRefused`: the runtime answers (`ApiException`, the test's unused token refused) where the handshake must fail |
-  | `hostname-unchecked` | chain checked, host name not | `theHostNameIsChecked`: the runtime answers (`ApiException`) where the handshake must fail |
+  | `chain-unverified` | any certificate chain accepted | `otherAuthoritiesAreRefused`: the handshake must fail, but the call reaches the runtime, which refuses the test's unused token (caused by `ApiException: capabilities: unauthenticated: …`, exactly; any other `ApiException` does not count) |
+  | `hostname-unchecked` | chain checked, host name not | `theHostNameIsChecked`: as above, the same exact cause |
   | `fresh-key-after-loss` | a lost answer reports a new key | `aLostAnswerIsRetriedWithTheSameKey`: a second session |
   | `stale-epoch-refreshed` | typing sent at the session's current epoch | `takeoverFencesTheAgent`: `not_controller` where `stale_epoch` is due |
   | `revocation-unreported` | `revoked` read as an unknown event | `privateModeWithholdsThePage`: no revocation seen |
@@ -834,7 +837,8 @@ one CI run; the run's results are in #89's description.
   A mutant counts only if it compiled, ended within 15 minutes, and failed
   at its own assertion. A compile error, a hang, a pass, or a failure in
   another way is reported as not caught. Afterwards the source must be
-  byte for byte as it was, and git's status unchanged.
+  byte for byte as it was, and git's status unchanged. (Made exact on
+  2026-12-16: the next section.)
 - **Cancellation, stated precisely** (`clients/java/README.md`,
   `integration.md` rule 3). Cancelling or timing out stops the client from
   waiting and closes its connection. It does not cancel or undo the
@@ -849,3 +853,68 @@ one CI run; the run's results are in #89's description.
     declaration (`MIT OR Apache-2.0` in `Cargo.toml`) is the open question
     in `licensing.md`.
   - Nothing here involves a real browser.
+
+## 2026-12-16: the Java run's results, and the mutant matcher made exact
+
+- **What the first run showed** (runtime-clients run 49693408743, on
+  7dd211b):
+  - `java`: the client and its tests compiled with `-Werror` on Zulu
+    17.0.21.1 and 21.0.13.1. Each ran 33 tests: 0 failed, 0 skipped,
+    0 aborted. The 14 required live tests passed on each.
+  - Class loading: JUnit's ten Kotlin-compiled classes were present in
+    its jar, and none was loaded on either JDK. No `kotlin.*` or
+    `kotlinx.*` class was loaded. JUnit's Java `KotlinReflectionUtils`
+    loaded, looked for Kotlin by name, and found none.
+  - `java-mutants`: the baseline passed, and all nine mutants were caught.
+    Afterwards 31 files were byte for byte as before.
+  - `java-sdk`: the image had no Python. The SDK was built twice in it,
+    with the same `SHA256SUMS`. The consumer finished every step on 17 and
+    21, in the same image. The class jar holds the SDK's 109 classes and
+    no JUnit, Jackson or Kotlin.
+  - The CI workflow (run 49693408772) failed only at `cargo-deny`: 28
+    vulnerabilities and one yanked crate. These are the same advisories as
+    at 934e682; no lock or manifest changed.
+- **The matcher is now exact** (`ci/runtime/java-mutants.py`). The run
+  above was judged by a looser one: any `ApiException` passed for the TLS
+  mutants, and other tests failing were only recorded.
+  - Each mutant lists every JUnit failure it must cause: the intended one,
+    and the related ones that run showed.
+  - Each failure is pinned by:
+    - its test class and method;
+    - JUnit's whole assertion line;
+    - the test's own line in the trace. `--check` confirms that line
+      still holds the assertion, so a moved test is reported before
+      anything runs.
+  - For the TLS mutants, the cause is pinned too:
+    `ApiException: capabilities: unauthenticated: a valid bearer token is
+    required`, exactly.
+  - A mutant is not caught if:
+    - a test fails that is not listed;
+    - a listed failure is missing, or fails another way;
+    - JUnit counts more failed tests than were read;
+    - a container fails;
+    - the harness panics other than once with its listed message.
+  - Re-judged from the run's saved logs, the nine are still caught as
+    intended, and the baseline still passes.
+
+  | Mutant | Also fails, as listed |
+  |---|---|
+  | `fresh-key-after-loss` | `WireTest.noAnswer`, line 251, `assertTrue(safe.idempotencyKey().isEmpty())`: a call that is safe to send again now reports a key |
+  | `revocation-unreported` | `WireTest.streamEvents`, line 148: `Other[type=revoked]` where `Revoked[reason=private mode]` is due |
+  | `completion-reported-revoked` | `StreamTest.latestWins`, line 134, and `WireTest.streamEvents`, line 147: `Revoked` where `Ended` is due |
+
+- **The matcher's own tests** (`ci/runtime/test_java_mutants.py`, 28
+  tests, standard library only). CI runs them before the mutants. They
+  cover:
+  - each mutant caught when it fails as listed, including two reports
+    copied from the run;
+  - the wrong TLS cause, a missing one, and one attached to another test;
+  - an unlisted extra failure, a listed one missing or different, counts
+    that disagree, and a failed container;
+  - a compile error, a timeout and a survivor.
+
+  Loosening the matcher in a disposable copy (ignoring extra failures,
+  frames, causes or counts) fails them.
+- **Kotlin count corrected.** The 2026-12-14 entry said two Kotlin-compiled
+  classes. There are ten: ten present in JUnit's jar, and none loaded.
+
