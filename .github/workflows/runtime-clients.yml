@@ -4,9 +4,21 @@
 # the deterministic mock engine (crates/syndeo-runtime/tests/swift_client.rs),
 # which fails if the client's live suite was skipped. The Java (JVM) client's
 # run on Linux the same way, on two pinned Azul Zulu JDKs
-# (crates/syndeo-runtime/tests/java_client.rs), which fails unless every live
-# test passed on each. No browser is installed or run: the mock is not a
-# browser, and its frames are labelled test cards.
+# (crates/syndeo-runtime/tests/java_client.rs), which fails unless every
+# required live test passed on each.
+#
+# Two more jobs for Java:
+# - java-mutants: the Java client with one safeguard taken out at a time,
+#   each of which its tests must catch, on JDK 21
+#   (ci/runtime/java-mutants.py);
+# - java-sdk: the SDK's jars built by clients/java/BuildSdk.java with the
+#   JDK alone, twice, in a container with no Python. The two builds must be
+#   byte for byte the same. Then a project of its own uses the jars against
+#   the runtime (crates/syndeo-runtime/tests/java_sdk.rs), and the jars are
+#   kept as a candidate for review. Nothing is published or released.
+#
+# No browser is installed or run: the mock is not a browser, and its frames
+# are labelled test cards.
 #
 # No secrets and no environment: this runs on pull requests.
 name: runtime-clients
@@ -19,6 +31,7 @@ on:
     paths:
       - "clients/swift/**"
       - "clients/java/**"
+      - "clients/java-consumer/**"
       - "crates/syndeo-runtime/**"
       - "crates/syndeo-runtime-core/**"
       - "crates/syndeo-runtime-client/**"
@@ -33,6 +46,7 @@ on:
     paths:
       - "clients/swift/**"
       - "clients/java/**"
+      - "clients/java-consumer/**"
       - "crates/syndeo-runtime/**"
       - "crates/syndeo-runtime-core/**"
       - "crates/syndeo-runtime-client/**"
@@ -98,3 +112,133 @@ jobs:
       # The generated operation and error tables match the server's.
       - run: cargo test -p syndeo-runtime-core --locked client_tables
       - run: cargo test -p syndeo-runtime --test java_client --locked -- --include-ignored --nocapture
+      # The JVM's log of every class JUnit's runs loaded, on each JDK: the
+      # evidence that JUnit's Kotlin-compiled classes were not loaded.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: java-class-loading
+          path: clients/java/build/out-*/class-load.log*
+          if-no-files-found: error
+          retention-days: 30
+
+  java-mutants:
+    name: Java client mutants against the runtime (Linux, mock engine, JDK 21)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -I ci/runtime/check-triggers.py
+      - run: python3 -I ci/runtime/java-mutants.py --check .
+      - name: Pinned JDK 21
+        run: |
+          set -euo pipefail
+          home=$(python3 -I clients/java/build.py jdk 21)
+          if ! grep -qx 'IMPLEMENTOR="Azul Systems, Inc."' "$home/release"; then
+            echo "$home is not Azul's build:"; cat "$home/release"; exit 1
+          fi
+          "$home/bin/java" -version
+          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+      # The libraries each copy of the client is given, checked against
+      # deps.lock; and the harness, built once.
+      - run: python3 -I clients/java/build.py fetch
+      - run: cargo test -p syndeo-runtime --test java_client --locked --no-run
+      # The baseline, then each mutant in a copy of clients/java of its own.
+      # Fails unless the baseline passed, every mutant was caught by the
+      # assertion named for it, and the source is byte for byte as it was.
+      - run: python3 -I ci/runtime/java-mutants.py run . mutant-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: java-mutants
+          path: mutant-results/
+          retention-days: 30
+
+  java-sdk:
+    name: Java SDK built and used with Java alone (Linux, mock engine, JDK 17 and 21)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      # Debian 13 (trixie) slim for linux/arm64, from Docker Hub, by digest
+      # (read 2026-12-15). No Python in it: java_sdk.rs checks before using it.
+      SDK_IMAGE: debian@sha256:65d15c0ac2dd6639a130a05ffaf36b9d60697ef8d07125d79aecaaa9871bc97b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -I ci/runtime/check-triggers.py
+      # CI's own orchestration fetches and unpacks the pinned JDKs (in
+      # Python). Building and using the SDK below takes none.
+      - name: Pinned JDKs
+        run: |
+          set -euo pipefail
+          homes=""
+          for v in 17 21; do
+            home=$(python3 -I clients/java/build.py jdk "$v")
+            if ! grep -qx 'IMPLEMENTOR="Azul Systems, Inc."' "$home/release"; then
+              echo "$home is not Azul's build:"; cat "$home/release"; exit 1
+            fi
+            homes="${homes:+$homes:}$home"
+          done
+          echo "SYNDEO_TEST_JAVA_HOMES=$homes" >> "$GITHUB_ENV"
+          echo "JDK21=$(python3 -I clients/java/build.py jdk 21)" >> "$GITHUB_ENV"
+      - run: docker pull "$SDK_IMAGE"
+      # Before anything is built in it: no python, python2 or python3
+      # command, and no file named python*, anywhere in the image.
+      - name: The image has no Python
+        run: |
+          set -euo pipefail
+          found=$(docker run --rm "$SDK_IMAGE" /bin/sh -c 'for p in python python2 python3; do command -v "$p"; done; find / -xdev \( -type f -o -type l \) -name "python*" -print 2>/dev/null; true')
+          if [ -n "$found" ]; then echo "$SDK_IMAGE has Python, or something named for it:"; echo "$found"; exit 1; fi
+          echo "$SDK_IMAGE: no python, python2 or python3 command, and no file named python*"
+      # In the container: the repository read-only, the JDK read-only, and a
+      # directory to write to. Only the JDK's java runs, from clients/java.
+      - name: Build the SDK with the JDK alone, twice, in a container with no Python
+        run: |
+          set -euo pipefail
+          for build in a b; do
+            mkdir -p "sdk-out/$build"
+            for step in "deps /out/deps" "jars /out/deps /out/sdk" "javadoc /out/deps /out/sdk"; do
+              # shellcheck disable=SC2086 # each step is words to split
+              docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+                -v "$PWD:/repo:ro" -v "$JDK21:/jdk:ro" -v "$PWD/sdk-out/$build:/out" \
+                -w /repo/clients/java "$SDK_IMAGE" /jdk/bin/java BuildSdk.java $step
+            done
+          done
+      - name: The two builds are the same, byte for byte, and their sums hold
+        run: |
+          set -euo pipefail
+          for build in a b; do (cd "sdk-out/$build/sdk" && sha256sum -c SHA256SUMS); done
+          diff sdk-out/a/sdk/SHA256SUMS sdk-out/b/sdk/SHA256SUMS
+          cat sdk-out/a/sdk/SHA256SUMS
+      - run: cargo test -p syndeo-runtime --test java_sdk --locked -- --include-ignored --nocapture
+        env:
+          SYNDEO_TEST_SDK: ${{ github.workspace }}/sdk-out/a/sdk
+          SYNDEO_TEST_SDK_DEPS: ${{ github.workspace }}/sdk-out/a/deps
+          SYNDEO_TEST_CONSUMER_IMAGE: ${{ env.SDK_IMAGE }}
+      # Where the candidate came from. Written after the sums, so not in them.
+      - name: The candidate's provenance
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p sdk-out/a/sdk
+          {
+            echo "Syndeo runtime client for Java: a candidate for review. Not a release; nothing was published."
+            echo "head commit: $HEAD_SHA"
+            echo "built from: $GITHUB_SHA (on a pull request, the merge of the head into its base)"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "JDK: $(grep -E '^(IMPLEMENTOR|JAVA_RUNTIME_VERSION)=' "$JDK21/release" | tr '\n' ' ')"
+            echo "built in: $SDK_IMAGE, which has no Python"
+            echo "tested with: crates/syndeo-runtime/tests/java_sdk.rs, against the runtime's mock engine (not a browser)"
+          } > sdk-out/a/sdk/BUILD-INFO.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: java-sdk-candidate
+          path: sdk-out/a/sdk/
+          if-no-files-found: error
+          retention-days: 30
