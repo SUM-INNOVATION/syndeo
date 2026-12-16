@@ -1,15 +1,19 @@
 # What clients/java builds and tests with, each pinned by SHA-256 and checked
-# by build.py before use. Vendors and provenance: docs/dependency-policy.md.
+# before use, by build.py (CI) and BuildSdk.java (the SDK, with the JDK
+# alone). Vendors and provenance: docs/dependency-policy.md; the SDK's
+# dependencies and their licenses: DEPENDENCIES.md.
 #
 # role  file  sha256  url
 #
-# The client's one library: Jackson 3 (FasterXML), its databind, core and
-# annotations. Signed by 28118C070CB22A0175A2E8D43D12CA2AC19F3181.
-lib jackson-databind-3.3.1.jar da2c7a89502cec02cbfaa725a27ea7fe7b3668f01040f1fd8be0de739b7994a0 https://repo1.maven.org/maven2/tools/jackson/core/jackson-databind/3.3.1/jackson-databind-3.3.1.jar
-lib jackson-core-3.3.1.jar 8a5fb3771f8ead7123bde52b5cf8d704e2e528547f0a67a1cf12b459971226eb https://repo1.maven.org/maven2/tools/jackson/core/jackson-core/3.3.1/jackson-core-3.3.1.jar
-lib jackson-annotations-2.23.jar e5b60c3088e0887b290ff9226394354589a1dad583743944b7f5538661056b4c https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.23/jackson-annotations-2.23.jar
-# Tests only, never shipped: JUnit 6 and its console launcher, in one jar.
-# Signed by FF6E2C001948C5F2F38B0CC385911F425EC61B51.
+# role sdk: what the SDK needs at run time, and all it needs: Jackson 3
+# (FasterXML), its databind, core and annotations. Signed by
+# 28118C070CB22A0175A2E8D43D12CA2AC19F3181. Not bundled into the SDK's jar.
+sdk jackson-databind-3.3.1.jar da2c7a89502cec02cbfaa725a27ea7fe7b3668f01040f1fd8be0de739b7994a0 https://repo1.maven.org/maven2/tools/jackson/core/jackson-databind/3.3.1/jackson-databind-3.3.1.jar
+sdk jackson-core-3.3.1.jar 8a5fb3771f8ead7123bde52b5cf8d704e2e528547f0a67a1cf12b459971226eb https://repo1.maven.org/maven2/tools/jackson/core/jackson-core/3.3.1/jackson-core-3.3.1.jar
+sdk jackson-annotations-2.23.jar e5b60c3088e0887b290ff9226394354589a1dad583743944b7f5538661056b4c https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-annotations/2.23/jackson-annotations-2.23.jar
+# role test: the tests only, never shipped or packaged with the SDK: JUnit 6
+# and its console launcher, in one jar. Signed by
+# FF6E2C001948C5F2F38B0CC385911F425EC61B51.
 test junit-platform-console-standalone-6.1.3.jar e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console-standalone/6.1.3/junit-platform-console-standalone-6.1.3.jar
 # JDKs for CI: Azul Zulu builds of OpenJDK, TCK-certified, LTS. Signed by
 # 27BC0C8CB3D81623F59BDADCB1998361219BD9C9 (Azul Systems package signing).

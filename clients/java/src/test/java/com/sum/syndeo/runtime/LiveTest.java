@@ -195,8 +195,12 @@ class LiveTest {
         return fail("expected an error from the runtime, and the call succeeded");
     }
 
-    /** The next event {@code want} accepts, within {@link #WAIT}. */
-    private static StreamMessage next(EventStream events, Predicate<StreamMessage> want) throws InterruptedException {
+    /**
+     * The next event {@code want} accepts, within {@link #WAIT}. A failure names {@code what}: the
+     * mutation suite (ci/runtime/java-mutants.py) tells one wait from another by it.
+     */
+    private static StreamMessage next(EventStream events, String what, Predicate<StreamMessage> want)
+            throws InterruptedException {
         long deadline = System.nanoTime() + WAIT.toNanos();
         while (System.nanoTime() < deadline) {
             Optional<StreamMessage> m = events.next(Duration.ofNanos(Math.max(1, deadline - System.nanoTime())));
@@ -210,7 +214,7 @@ class LiveTest {
                 return m.get();
             }
         }
-        return fail("no such event within " + WAIT.toSeconds() + " s");
+        return fail(what + ": no such event within " + WAIT.toSeconds() + " s");
     }
 
     private static boolean isFrame(StreamMessage m) {
@@ -352,13 +356,13 @@ class LiveTest {
 
             try (EventStream agentSees = agent.events(agent.startStream(s, 5));
                     EventStream personSees = person.events(person.startStream(s, 5))) {
-                next(agentSees, m -> true);
-                next(personSees, m -> true);
+                next(agentSees, "the agent's first event", m -> true);
+                next(personSees, "the person's first event", m -> true);
 
                 ControlChange taken = person.requestControl(s, new RequestControl.Take(true));
                 assertTrue(taken.control().isPrivate());
 
-                StreamMessage revoked = next(agentSees, m -> m instanceof StreamMessage.Revoked);
+                StreamMessage revoked = next(agentSees, "the agent's stream says it is revoked", m -> m instanceof StreamMessage.Revoked);
                 assertInstanceOf(StreamMessage.Revoked.class, revoked);
                 eventually("the agent's stream ends", agentSees::isFinished);
 
@@ -368,7 +372,8 @@ class LiveTest {
                 assertEquals(ErrorCode.OBSERVATION_REVOKED, code(() -> appA.observe(s)));
 
                 assertEquals("https://forms.example", person.pageState(s).origin());
-                next(personSees, m -> m instanceof StreamMessage.ControlMessage c && c.control().isPrivate());
+                next(personSees, "the person's stream says private",
+                        m -> m instanceof StreamMessage.ControlMessage c && c.control().isPrivate());
                 assertFalse(personSees.isFinished(), "the person's own view goes on");
 
                 // Leaving private mode does not give observation back by itself.
@@ -399,7 +404,7 @@ class LiveTest {
                     others.add(e);
                     pool.execute(() -> {
                         try {
-                            next(e, LiveTest::isFrame);
+                            next(e, "a frame on one of seven more streams", LiveTest::isFrame);
                             framed.countDown();
                         } catch (InterruptedException | AssertionError x) {
                             // Counted as missing below.
@@ -408,7 +413,7 @@ class LiveTest {
                 }
                 assertTrue(framed.await(WAIT.toSeconds(), TimeUnit.SECONDS), "every stream showed a frame");
 
-                Frame frame = ((StreamMessage.FrameMessage) next(events, LiveTest::isFrame)).frame();
+                Frame frame = ((StreamMessage.FrameMessage) next(events, "a frame", LiveTest::isFrame)).frame();
                 assertEquals(ImageFormat.PNG, frame.format());
                 assertEquals(640, frame.width());
                 assertEquals(400, frame.height());
@@ -427,14 +432,15 @@ class LiveTest {
                 ControlChange taken = person.requestControl(s, new RequestControl.Take(false));
                 long epoch = taken.control().epoch();
                 StreamMessage control = next(
-                        events, m -> m instanceof StreamMessage.ControlMessage c && c.control().epoch() == epoch);
+                        events, "the person's takeover", m -> m instanceof StreamMessage.ControlMessage c && c.control().epoch() == epoch);
                 assertEquals(Phase.HUMAN_CONTROLLED, ((StreamMessage.ControlMessage) control).control().phase());
 
                 // The person's pointer reaches the engine and shows in a later frame.
                 assertEquals(1, person.pointer(
                                 s, epoch, frame.viewportRevision(), 1, List.of(PointerEvent.move(320, 200)))
                         .seq());
-                next(events, m -> isFrame(m) && !((StreamMessage.FrameMessage) m).frame().data().equals(frame.data()));
+                next(events, "a frame showing the pointer",
+                        m -> isFrame(m) && !((StreamMessage.FrameMessage) m).frame().data().equals(frame.data()));
 
                 // Input out of order is refused.
                 assertNotNull(code(() -> person.pointer(
@@ -457,7 +463,7 @@ class LiveTest {
             for (int i = 0; i < 8; i++) {
                 EventStream e = person.events(person.startStream(s, 2));
                 open.add(e);
-                next(e, m -> true);
+                next(e, "a stream's first event", m -> true);
             }
             assertEquals(ErrorCode.RESOURCE_EXHAUSTED, code(() -> person.startStream(s, 2)));
 
@@ -474,7 +480,7 @@ class LiveTest {
             });
             EventStream ninth = person.events(ticket.get());
             open.add(ninth);
-            next(ninth, m -> true);
+            next(ninth, "the ninth stream's first event", m -> true);
         } finally {
             open.forEach(EventStream::close);
             delete(s);
@@ -489,7 +495,7 @@ class LiveTest {
             RuntimeClient person = actor(ActorKind.HUMAN, "dropper", s);
             long epoch = person.requestControl(s, new RequestControl.Take(false)).control().epoch();
             try (EventStream view = person.events(person.startStream(s, 2))) {
-                next(view, m -> true);
+                next(view, "the first event", m -> true);
             }
             eventually("the session is disconnected",
                     () -> appA.getSession(s).control().phase().equals(Phase.DISCONNECTED));
@@ -510,9 +516,9 @@ class LiveTest {
             RuntimeClient agent = actor(ActorKind.AGENT, "finisher", s);
             appA.assign(s, actorId("finisher"));
             try (EventStream view = agent.events(agent.startStream(s, 2))) {
-                next(view, m -> true);
+                next(view, "the first event", m -> true);
                 assertEquals(Phase.COMPLETED, appA.completeSession(s).control().phase());
-                next(view, m -> m instanceof StreamMessage.Ended);
+                next(view, "the stream says it ended", m -> m instanceof StreamMessage.Ended);
                 eventually("the stream ends", view::isFinished);
                 assertTrue(view.next(Duration.ofMillis(100)).isEmpty());
             }

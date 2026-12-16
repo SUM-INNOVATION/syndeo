@@ -1,18 +1,30 @@
-"""Build and test the runtime's Java client with the JDK's own tools.
+"""Test the runtime's Java client with the JDK's own tools: CI's driver.
 
     python3 -I clients/java/build.py fetch          # libraries, checked against deps.lock
     python3 -I clients/java/build.py jdk 21         # a pinned JDK for this machine; prints its home
     JAVA_HOME=... python3 -I clients/java/build.py test [--live]
+
+This is internal: CI and developers run the tests with it. Building and using
+the SDK needs no Python: BuildSdk.java builds its jars with the JDK alone
+(README.md).
 
 No build tool: javac, jar's class path and JUnit's console launcher. Maven
 and Gradle both run on Google's Guice and Guava (and Gradle on Kotlin), which
 docs/dependency-policy.md keeps out. Every file fetched is checked against its
 SHA-256 in deps.lock before it is used; a mismatch is an error, not a warning.
 
-`test` compiles the client for Java 17 (--release 17) with every lint warning
-an error, then runs its unit tests. With --live it also runs LiveTest, which
-needs a runtime (crates/syndeo-runtime/tests/java_client.rs starts one and
-sets SYNDEO_TEST_*); LiveTest fails, never skips, without one.
+`test` compiles the client and its tests for Java 17 (--release 17) with
+every lint warning an error, then runs the unit tests. With --live it also
+runs LiveTest, which needs a runtime (crates/syndeo-runtime/tests/
+java_client.rs starts one and sets SYNDEO_TEST_*); LiveTest fails, never
+skips, without one.
+
+JUnit runs with the JVM logging every class it loads. Afterwards this prints
+how many of the classes in JUnit's jar that were compiled from Kotlin were
+loaded, and how many of Kotlin's own (kotlin.*, kotlinx.*), as one line that
+java_client.rs reads:
+
+    build.py: class-loading kotlin_compiled_in_junit=10 kotlin_compiled_loaded=0 ...
 
 Standard library only.
 """
@@ -20,11 +32,14 @@ Standard library only.
 import hashlib
 import os
 import platform
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build")
@@ -76,7 +91,7 @@ def fetched(name, digest, url, into):
 
 def fetch():
     for role, name, digest, url in lock():
-        if role in ("lib", "test"):
+        if role in ("sdk", "test"):
             fetched(name, digest, url, LIB)
 
 
@@ -112,6 +127,107 @@ def jdk(version):
     print(home)
 
 
+def class_facts(data):
+    """A class file's UTF-8 constants and its SourceFile, if any."""
+    pos = 8
+    (count,) = struct.unpack(">H", data[pos:pos + 2])
+    pos += 2
+    pool = [None] * count
+    i = 1
+    while i < count:
+        tag = data[pos]
+        pos += 1
+        if tag == 1:
+            (n,) = struct.unpack(">H", data[pos:pos + 2])
+            pool[i] = data[pos + 2:pos + 2 + n].decode("utf-8", "replace")
+            pos += 2 + n
+        elif tag in (3, 4, 9, 10, 11, 12, 17, 18):
+            pos += 4
+        elif tag in (5, 6):
+            pos += 8
+            i += 1
+        elif tag in (7, 8, 16, 19, 20):
+            pos += 2
+        elif tag == 15:
+            pos += 3
+        else:
+            raise ValueError(f"constant pool tag {tag}")
+        i += 1
+    pos += 6
+    (n,) = struct.unpack(">H", data[pos:pos + 2])
+    pos += 2 + 2 * n
+    for _ in range(2):  # fields, then methods
+        (n,) = struct.unpack(">H", data[pos:pos + 2])
+        pos += 2
+        for _ in range(n):
+            (attrs,) = struct.unpack(">H", data[pos + 6:pos + 8])
+            pos += 8
+            for _ in range(attrs):
+                (length,) = struct.unpack(">I", data[pos + 2:pos + 6])
+                pos += 6 + length
+    (n,) = struct.unpack(">H", data[pos:pos + 2])
+    pos += 2
+    source = None
+    for _ in range(n):
+        name, length = struct.unpack(">HI", data[pos:pos + 6])
+        if pool[name] == "SourceFile":
+            source = pool[struct.unpack(">H", data[pos + 6:pos + 8])[0]]
+        pos += 6 + length
+    return [s for s in pool if s is not None], source
+
+
+def kotlin_compiled(jar):
+    """The classes in `jar` compiled from Kotlin: a .kt SourceFile, or
+    Kotlin's metadata annotation."""
+    out = []
+    with zipfile.ZipFile(jar) as z:
+        for entry in z.namelist():
+            if not entry.endswith(".class") or entry.startswith("META-INF/"):
+                continue
+            strings, source = class_facts(z.read(entry))
+            if (source or "").endswith(".kt") or "Lkotlin/Metadata;" in strings:
+                out.append(entry[: -len(".class")].replace("/", "."))
+    return sorted(out)
+
+
+LOADED = re.compile(r"\[class,load\]\s+(\S+)\s+source:\s*(.*)$")
+
+
+def class_loading(log, junit):
+    """What the class-loading log says of Kotlin, printed; the JVM rotates
+    its log files, so every part is read."""
+    loaded = {}
+    parts = [log] + [f"{log}.{i}" for i in range(10)]
+    for part in parts:
+        if not os.path.exists(part):
+            continue
+        with open(part, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = LOADED.search(line)
+                if m:
+                    loaded[m.group(1)] = m.group(2)
+    jar = os.path.basename(junit)
+    from_junit = sorted(n for n, source in loaded.items() if jar in source)
+    compiled = kotlin_compiled(junit)
+    compiled_loaded = sorted(set(compiled) & set(loaded))
+    stdlib_loaded = sorted(n for n in loaded if n.startswith(("kotlin.", "kotlinx.")))
+    looking = [n for n in from_junit if "Kotlin" in n]
+    print(
+        "build.py: class-loading"
+        f" kotlin_compiled_in_junit={len(compiled)}"
+        f" kotlin_compiled_loaded={len(compiled_loaded)}"
+        f" kotlin_stdlib_loaded={len(stdlib_loaded)}"
+        f" junit_loaded={len(from_junit)}"
+        f" total_loaded={len(loaded)}",
+        flush=True,
+    )
+    print(f"build.py: Kotlin-compiled classes in {jar}: {', '.join(compiled) or 'none'}")
+    print(f"build.py: JUnit's own Java classes that look for Kotlin, loaded: {', '.join(looking) or 'none'}")
+    for n in compiled_loaded + stdlib_loaded:
+        print(f"build.py: LOADED {n} from {loaded[n]}")
+    print(f"build.py: the JVM's class-loading log: {log}", flush=True)
+
+
 def run(cmd, **kw):
     print("+ " + " ".join(cmd), file=sys.stderr, flush=True)
     return subprocess.run(cmd, **kw)
@@ -145,7 +261,7 @@ def test(live):
             flush=True,
         )
     fetch()
-    lib = jars("lib")
+    lib = jars("sdk")
     junit = jars("test")
     out = os.path.join(BUILD, "out-" + os.path.basename(os.path.normpath(home)))
     shutil.rmtree(out, ignore_errors=True)
@@ -158,10 +274,11 @@ def test(live):
              "-cp", os.pathsep.join(lib), *sources("main")])
     if r.returncode:
         sys.exit("build.py: the client does not compile cleanly")
-    r = run([javac, *common, "-Xlint:all,-serial", "-d", test_out,
+    # The tests: the same.
+    r = run([javac, *common, "-Xlint:all,-serial", "-Werror", "-d", test_out,
              "-cp", os.pathsep.join([main_out, *lib, *junit]), *sources("test")])
     if r.returncode:
-        sys.exit("build.py: the tests do not compile")
+        sys.exit("build.py: the tests do not compile cleanly")
     classes = [
         PACKAGE + "." + os.path.basename(p)[: -len(".java")]
         for p in sources("test")
@@ -169,13 +286,15 @@ def test(live):
     ]
     if not live:
         classes = [c for c in classes if not c.endswith(".LiveTest")]
-    cmd = [java, "-jar", junit[0], "execute",
+    log = os.path.join(out, "class-load.log")
+    cmd = [java, f"-Xlog:class+load=info:file={log}", "-jar", junit[0], "execute",
            "--class-path", os.pathsep.join([main_out, test_out, *lib]),
            "--fail-if-no-tests", "--disable-banner", "--disable-ansi-colors",
            "--details", "tree", "--details-theme", "ascii"]
     for c in classes:
         cmd += ["--select-class", c]
     r = run(cmd)
+    class_loading(log, junit[0])
     sys.exit(r.returncode)
 
 

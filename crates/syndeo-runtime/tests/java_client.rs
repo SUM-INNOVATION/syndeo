@@ -8,12 +8,19 @@
 //! a relay the live suite puts between client and runtime), and both tenants'
 //! application tokens.
 //!
-//! This fails unless, for every JDK, JUnit reports no test or container
-//! failed, aborted or skipped, and every live test declared in
-//! `LiveTest.java` ran and passed: the suite records each one that passed,
-//! and the two lists must be equal.
+//! This fails unless, for every JDK:
+//! - `LiveTest.java` declares exactly the tests in [`REQUIRED`]: a test that
+//!   loses its `@Test` stops being declared, and is caught here;
+//! - JUnit reports no test or container failed, aborted or skipped;
+//! - every required live test ran and passed: the suite records each one
+//!   that passed, and the two lists must be equal;
+//! - JUnit's run loaded none of the classes in its jar that were compiled
+//!   from Kotlin, and none of Kotlin's own (`build.py` reads the JVM's
+//!   class-loading log), while the log shows JUnit's classes loading.
 //!
 //! It needs JDKs, so it is ignored by default; CI runs it with `--ignored`.
+//! `SYNDEO_TEST_JAVA_CLIENT` names another copy of `clients/java` to build
+//! and run: ci/runtime/java-mutants.py runs each mutant in a copy of its own.
 
 mod support;
 
@@ -22,6 +29,28 @@ use std::process::Command;
 use support::{tls, Server};
 
 const CLIENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clients/java");
+
+/// The live tests that must run and pass, every one, on every JDK.
+const REQUIRED: [&str; 14] = [
+    "aDroppedViewDisconnectsItsHolder",
+    "aLostAnswerIsRetriedWithTheSameKey",
+    "aSilentRuntimeTimesOut",
+    "cancellationLetsGo",
+    "closingAStreamFreesItsPlace",
+    "completingEndsTheStreams",
+    "otherAuthoritiesAreRefused",
+    "privateModeWithholdsThePage",
+    "sessionsAreKeyedAndTenantBound",
+    "streamsHaveConnectionsOfTheirOwn",
+    "takeoverFencesTheAgent",
+    "theHostNameIsChecked",
+    "theMockIsNamed",
+    "theRuntimesDeadlineAnswersTimeout",
+];
+
+fn client_dir() -> String {
+    std::env::var("SYNDEO_TEST_JAVA_CLIENT").unwrap_or_else(|_| CLIENT.to_owned())
+}
 
 #[test]
 fn dates_are_counted_from_1970() {
@@ -44,6 +73,24 @@ fn declared_tests(source: &str) -> BTreeSet<String> {
         };
         if lines[i.saturating_sub(3)..i].contains(&"@Test") {
             out.insert(name.to_owned());
+        }
+    }
+    out
+}
+
+/// `build.py`'s `class-loading` line, `name=count` by name.
+fn class_loading(text: &str) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("build.py: class-loading ") else {
+            continue;
+        };
+        for pair in rest.split_whitespace() {
+            if let Some((k, v)) = pair.split_once('=') {
+                if let Ok(n) = v.parse() {
+                    out.insert(k.to_owned(), n);
+                }
+            }
         }
     }
     out
@@ -82,6 +129,17 @@ fn the_harness_reads_what_junit_and_the_suite_say() {
     assert_eq!(s[&("tests".to_owned(), "successful".to_owned())], 14);
     assert_eq!(s[&("containers".to_owned(), "found".to_owned())], 3);
     assert_eq!(s[&("tests".to_owned(), "skipped".to_owned())], 0);
+    let c = class_loading("+ javac\nbuild.py: class-loading kotlin_compiled_in_junit=10 kotlin_compiled_loaded=0 junit_loaded=812\n");
+    assert_eq!(c["kotlin_compiled_in_junit"], 10);
+    assert_eq!(c["kotlin_compiled_loaded"], 0);
+    assert_eq!(c["junit_loaded"], 812);
+    assert!(!c.contains_key("kotlin_stdlib_loaded"));
+    let required: BTreeSet<String> = REQUIRED.iter().map(|n| n.to_string()).collect();
+    assert_eq!(
+        required.len(),
+        REQUIRED.len(),
+        "REQUIRED names a test twice"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -96,14 +154,16 @@ async fn the_java_client_works_against_the_runtime() {
         .collect();
     assert!(!homes.is_empty(), "no JDK in SYNDEO_TEST_JAVA_HOMES");
 
+    let client = client_dir();
     let live_source = std::fs::read_to_string(format!(
-        "{CLIENT}/src/test/java/com/sum/syndeo/runtime/LiveTest.java"
+        "{client}/src/test/java/com/sum/syndeo/runtime/LiveTest.java"
     ))
     .unwrap();
     let declared = declared_tests(&live_source);
-    assert!(
-        declared.len() >= 10,
-        "LiveTest.java declares only {declared:?}"
+    let required: BTreeSet<String> = REQUIRED.iter().map(|n| n.to_string()).collect();
+    assert_eq!(
+        declared, required,
+        "LiveTest.java does not declare exactly the required live tests"
     );
 
     let issued = tls::issue("Syndeo Java client test CA");
@@ -125,7 +185,7 @@ async fn the_java_client_works_against_the_runtime() {
         let ran = dir.join(format!("ran-{i}.txt"));
         let mut cmd = Command::new("python3");
         cmd.arg("-I")
-            .arg(format!("{CLIENT}/build.py"))
+            .arg(format!("{client}/build.py"))
             .args(["test", "--live"])
             .env("JAVA_HOME", home)
             .env("SYNDEO_TEST_BASE", &server.base)
@@ -177,8 +237,33 @@ async fn the_java_client_works_against_the_runtime() {
             .map(str::to_owned)
             .collect();
         assert_eq!(
-            passed, declared,
-            "{home}: the live tests that passed are not all those declared"
+            passed, required,
+            "{home}: the live tests that passed are not all those required"
+        );
+
+        let loading = class_loading(&text);
+        let fact = |name: &str| {
+            *loading
+                .get(name)
+                .unwrap_or_else(|| panic!("{home}: build.py's class-loading line has no {name}"))
+        };
+        assert!(
+            fact("kotlin_compiled_in_junit") > 0,
+            "{home}: no Kotlin-compiled class found in JUnit's jar, which has some"
+        );
+        assert!(
+            fact("junit_loaded") > 0,
+            "{home}: the class-loading log shows no class of JUnit's loading"
+        );
+        assert_eq!(
+            fact("kotlin_compiled_loaded"),
+            0,
+            "{home}: JUnit's Kotlin-compiled classes were loaded"
+        );
+        assert_eq!(
+            fact("kotlin_stdlib_loaded"),
+            0,
+            "{home}: Kotlin's own classes were loaded"
         );
     }
 }
