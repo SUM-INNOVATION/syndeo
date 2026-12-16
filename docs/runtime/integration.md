@@ -7,15 +7,21 @@ code.
 Client status:
 - **Rust** (`syndeo-runtime-client`): implemented, and used by every
   contract test.
-- **Swift** (`clients/swift`, macOS 13+ and iOS 16+): implemented. It is
-  tested on macOS against the runtime binary serving the mock engine
-  (`tests/swift_client.rs`). It has not run on iOS, and has no viewer yet.
-- **Kotlin**: **not started**. Its governance (the Kotlin Foundation, of
-  which Google is a founding member) awaits a decision under the dependency
-  policy.
+- **Swift** (`clients/swift`, macOS 13+ and iOS 16+): implemented, and
+  integration-tested on macOS against the runtime binary serving the mock
+  engine (`tests/swift_client.rs`). iOS execution, a person-facing viewer
+  and real-browser behaviour are unverified.
+- **Java** (`clients/java`, a JVM SDK for JDK 17+): implemented, and
+  integration-tested on Linux against the runtime binary serving the mock
+  engine, on Azul Zulu JDK 17 and 21 (`tests/java_client.rs`). It is not an
+  Android, Kotlin Multiplatform or mobile SDK, and has not been built or run
+  for any of them. No viewer yet; real-browser behaviour is unverified.
+- **Kotlin**: not used. Its governance (the Kotlin Foundation, of which
+  Google is a founding member) is not cleared under the dependency policy,
+  so the JVM client is written in Java (decided 2026-12-15).
 
 This page is the specification the clients implement. It contains no
-unverified Swift or Kotlin code.
+unverified client code.
 
 ## The shape of an integration
 
@@ -75,9 +81,12 @@ application:  complete_session / delete_session
      cap of 6 a host holds a seventh stream back until another ends.
      `clients/swift` does both, and its tests open 8 streams with
      requests running alongside.
-   - **Kotlin/OkHttp:** use a separate `OkHttpClient` with its own
-     `ConnectionPool` for EventSource streams, or the `okhttp-sse`
-     factory with a dedicated client.
+   - **Java (`java.net.http`):** give streams an `HttpClient` of their
+     own, so a request never waits for a connection a stream holds, and
+     read each stream's body on its own thread. `clients/java` does both,
+     and its tests open 8 streams with 20 requests running alongside.
+   - **OkHttp:** use a separate `OkHttpClient` with its own
+     `ConnectionPool` for EventSource streams.
 6. **One stream ticket opens one connection,** within 30 s of
    `start_stream`. At most 8 streams per session.
 7. **Treat `observation_revoked` as a normal state,** not an error to retry

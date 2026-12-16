@@ -15,7 +15,7 @@ browser.
 | 2 Remote interaction | live view over SSE; pointer, keyboard, touch and IME input; viewport revision fencing | runtime side implemented and contract-tested | ledger 06 browser-executed; frame rate and latency measured |
 | 3 Collaboration | control state machine; epochs; takeover; explicit return; private mode with revocation barrier | implemented; unit- and contract-tested | ledger 07–11 browser-executed |
 | 4 Persistence & optimization | persistent profiles; freeze and hibernate; restore after restart; crash restart policy; retention; durable deletion; resource accounting | runtime side implemented and contract-tested, including interrupted deletions; process accounting from `/proc` is engine-neutral | ledger 12–19 browser-executed; bench results in `benchmarks/` |
-| 5 Integration | Rust client; Swift and Kotlin clients; mock provider for integrators; an independent workflow demonstration | Rust implemented and used by every test; `--engine mock` available; Swift implemented and tested on macOS against the runtime (mock engine); Kotlin **not started** (dependency-policy decision) | a customer-style workflow run end to end against a real browser |
+| 5 Integration | Rust client; Swift and JVM clients; mock provider for integrators; an independent workflow demonstration | Rust implemented and used by every test; `--engine mock` available; Swift integration-tested on macOS and Java (JVM) on Linux with JDK 17 and 21, both against the runtime with the mock engine; Kotlin not used (dependency policy) | a customer-style workflow run end to end against a real browser |
 | 6 Hardening | network namespace per session; OIDC or mTLS; rate limits; container image; third-party notices; scheduler and shared storage | planned | risk register items R-03, R-07, R-09, R-12 closed |
 
 ## The next steps, in order
@@ -42,9 +42,9 @@ browser.
      `--network-isolation namespace` and tested on Linux CI with a probe
      process. It closes T11a there. An engine must start its processes
      inside it;
-   - the Swift client (done: `clients/swift`; its viewer is next) and the
-     Kotlin client (not started: its governance awaits a decision under the
-     dependency policy).
+   - the Swift client (done: `clients/swift`) and the JVM client, in Java
+     (done: `clients/java`). Viewers for both are next. Kotlin is not used:
+     it is not cleared under the dependency policy.
 3. **Browser requirements stay blocked**, and are not replaced by mock
    tests. The viewer's browser half, compatibility, and anything that needs
    a real browser, wait for an engine.
@@ -79,7 +79,7 @@ Work that needs no engine:
 
 | Work | Estimate | Confidence |
 |---|---|---|
-| Swift and Kotlin clients (HTTP, JSON and SSE), tested against `--engine mock` | 1–2 weeks each | medium |
+| Swift and JVM clients (HTTP, JSON and SSE), tested against `--engine mock` | done (2026-12-14, 2026-12-15) | — |
 | Network namespace per session, mock engine (needs privileges or a container runtime) | 1–2 weeks | medium |
 | OIDC resource-server validation | 1 week | medium |
 | Per-tenant session quotas, per-credential rate and connection limits | 1 week | medium |

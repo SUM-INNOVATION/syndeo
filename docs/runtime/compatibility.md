@@ -36,6 +36,7 @@ in CI.
 | Client | Status | Transport notes |
 |---|---|---|
 | Rust `syndeo-runtime-client` | implemented; used by all contract tests | rustls + platform verifier (or a given CA); streams on dedicated connections |
-| Swift `clients/swift` | implemented; tested on macOS against the runtime with the mock engine; not run on iOS | `URLSession`; `bytes(for:)` for SSE on a session of its own with no per-host cap; a given CA as the only anchors, host name checked |
-| Kotlin | not started: its governance awaits a dependency-policy decision | (OkHttp + okhttp-sse were planned; a dedicated client for streams) |
+| Swift `clients/swift` | implemented; integration-tested on macOS against the runtime with the mock engine. iOS execution, a person-facing viewer and real-browser behaviour unverified | `URLSession`; `bytes(for:)` for SSE on a session of its own with no per-host cap; a given CA as the only anchors, host name checked |
+| Java `clients/java` (JVM SDK, JDK 17+) | implemented; integration-tested on Linux against the runtime with the mock engine, on Azul Zulu JDK 17 and 21. Not an Android, Kotlin Multiplatform or mobile SDK; no viewer; real-browser behaviour unverified | `java.net.http.HttpClient`, HTTP/1.1; streams on a second `HttpClient`, each read on its own thread; the JDK's CAs or a given CA as the only anchors, host name checked |
+| Kotlin | not used: not cleared under the dependency policy; the JVM client is in Java | — |
 | Any HTTP client | supported by design | `integration.md` |

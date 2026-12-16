@@ -671,3 +671,97 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
   makes Kotlin a project a prohibited vendor co-governs, not one that
   merely contains its contributions. It is recorded in
   `dependency-policy.md` and awaits a decision.
+
+## 2026-12-15: the JVM client, in Java
+
+- **Decision.** Kotlin is not cleared under the dependency policy, so the
+  JVM client is written in Java on the JDK's own `java.net.http.HttpClient`.
+  It is a JVM SDK. It has not been built or run for Android, Kotlin
+  Multiplatform or mobile, and nothing here suggests it would work there.
+- **What.** `clients/java`, for JDK 17 and later.
+  - Every operation and error code is in `Operation.java` and
+    `ErrorCode.java`, rendered from the server's tables.
+    `the_java_client_carries_the_tables` fails when they differ.
+  - Typed methods cover sessions, actor tokens, pages, input, control and
+    streams. `call` and `callAsync` reach any operation. Models are records
+    and sealed interfaces, and no Jackson type is public.
+  - A call the API would refuse is not sent (`NotSentException`).
+    Consequential calls get a fresh idempotency key, and nothing is retried
+    by the client. A `TransportException` gives the key that was sent and
+    what the operation allows without an answer.
+  - Streams use a second `HttpClient`, each read on its own thread. The
+    newest 8 frames are kept for a slow reader; control, revocation and end
+    are never dropped.
+  - Trust is the JDK's CAs, or exactly the CAs given. Certificate and host
+    name are verified either way.
+  - Chosen, not measured: 10 s beyond the deadline for an answer (as the
+    Swift client), and 30 s of silence before a stream fails (six missed
+    keepalives).
+- **Dependencies** (`dependency-policy.md`):
+  - Jackson 3 for JSON (tree model only).
+  - JUnit 6 for tests. Its jar holds two Kotlin-compiled helper classes
+    without the Kotlin library; this is recorded as open.
+  - Azul's Zulu JDK 17 and 21 for CI. Temurin is not used: Adoptium lists
+    Microsoft as a strategic member.
+  - No Maven (its core depends on Guice and Guava) and no Gradle.
+    `build.py` drives `javac`, `java` and JUnit's launcher, and checks each
+    download against its SHA-256 in `deps.lock`. The client compiles with
+    `--release 17` and every lint warning an error.
+- **How it is tested.** `tests/java_client.rs` starts the runtime binary
+  with the mock engine and a certificate a test CA issued. It runs the unit
+  tests and `LiveTest` once per JDK. It fails unless JUnit reports nothing
+  failed, aborted or skipped, and every `@Test` in `LiveTest.java` recorded
+  a pass. The live tests:
+  - the mock names itself and says it is unsandboxed;
+  - another CA, the JDK's CAs, and a name the certificate lacks are all
+    refused at the handshake;
+  - one key makes one session, a changed body is `idempotency_key_reused`,
+    and the other tenant gets `not_found`;
+  - an agent is fenced by a takeover (`stale_epoch`, then
+    `not_controller`), the application cannot preempt the person, and
+    answers carry the epoch;
+  - private mode:
+    - the agent's stream is revoked and ends;
+    - the agent and the application are refused, and the agent cannot
+      start a stream;
+    - the person keeps seeing;
+    - after the person leaves, the agent stays refused until the person
+      allows observation again;
+  - 8 streams with 20 requests answered meanwhile, PNG frames, a control
+    event after a takeover, a pointer move shown in a later frame, and
+    input out of order refused;
+  - a closed stream gives its place back, and a ninth start is
+    `resource_exhausted` until then;
+  - a holder whose only view drops becomes `disconnected`, and takes
+    control back by reconnecting;
+  - completion ends the stream with `ended`;
+  - through a TLS-terminating relay that forwards a create and drops the
+    answer: the client does not resend by itself. Sent again with the
+    reported key, the runtime returns the same session, and exactly one
+    exists;
+  - a relay that never answers: the client times out at the deadline plus
+    margin (about 11 s for a 1 s deadline), and nothing ran;
+  - the runtime's own deadline answers `timeout` (504, `reconcile`);
+  - cancelling a `callAsync` future and interrupting a blocked call both
+    close the connection (the relay sees it hang up). The interrupt is
+    kept, and the client works afterwards.
+- **Found on the way: a runtime defect.** When a session completed, agent
+  and application streams were told `revoked` ("observation is not allowed
+  now"), not `ended`. The stream task checked observation before checking
+  the phase, and agents may not observe an ended session. The first CI
+  run (runtime-clients 49683542034, JDK 17) passed 32 of 33 tests and
+  failed this one. Fixed in 731483a: the end is checked first.
+  `completion_ends_every_stream` covers agent, person and application
+  streams; it failed before the change and passes after.
+- **Result.** runtime-clients run 49684323339 at 731483a. The Java job ran
+  33 tests on each of Zulu 17.0.21.1 and 21.0.13.1: 33 passed, 0 skipped,
+  aborted or failed. All 14 live tests were recorded on both. The Swift job
+  passed in the same run.
+- **Not done:**
+  - **No mutation check.** This Mac has no JDK and none was installed, and
+    no mutant was pushed. The tests' power to catch defects is shown only
+    by the defect above.
+  - **Trust:** as with Swift, trusting the JDK's CAs as well as the given CA
+    is not distinguishable here, since the test CA is in no system store.
+  - **Other gaps:** no viewer like `viewer.rs`; nothing on Android or
+    mobile; nothing about a real browser.

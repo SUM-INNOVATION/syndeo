@@ -38,5 +38,6 @@ Code:
 - `crates/syndeo-runtime-core` (model, control, idempotency, operation table)
 - `crates/syndeo-runtime` (server, engine interface, process utilities, egress, mock)
 - `crates/syndeo-runtime-client` (Rust client)
+- `clients/swift` (Swift client), `clients/java` (Java client, a JVM SDK)
 - `crates/syndeo-reach` (the shared public-address classifier)
-- CI: `.github/workflows/runtime-linux.yml`, `ci/runtime/`
+- CI: `.github/workflows/runtime-linux.yml`, `.github/workflows/runtime-clients.yml`, `ci/runtime/`
