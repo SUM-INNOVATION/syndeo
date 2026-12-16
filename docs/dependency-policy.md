@@ -86,10 +86,69 @@ Status as of 2026-12-15. Where a decision is pending, the item stays open.
 | Kotlin (language, compiler, standard library) | developed by JetBrains; governed by the Kotlin Foundation, whose founding members are JetBrains and Google. Google holds 2 of its 7 board seats and 1 of the 3 Language Committee seats; Meta is a Gold member with a board seat (kotlinfoundation.org, 2026-12-14) | was planned for the runtime's JVM client | not added | the JVM client is written in Java on the JDK's own HTTP client (`clients/java`), decided 2026-12-15 | **not added**: no Kotlin compiler, standard library, Gradle Kotlin DSL or Kotlin-based HTTP library |
 | OpenJDK, as Azul's Zulu builds of JDK 17 and 21 | OpenJDK's Governing Board members are Oracle and IBM employees (openjdk.org, 2026-12-15); its code has contributors from many companies. Zulu builds are Azul's, TCK-certified, signed by Azul's package key | compiling and testing the Java client in CI; the client itself runs on whichever JDK 17 or later a deployment uses | `clients/java` (CI) | Eclipse Temurin is not used: Adoptium lists Microsoft as a strategic member with a seat on its steering committee. The CI runner's preinstalled JDKs are Temurin, so the job fetches the pinned Zulu builds and checks that they are Azul's | recorded; no exception assumed |
 | Jackson 3 (`tools.jackson` databind and core) and `jackson-annotations` 2 | FasterXML, an independent project; signed by its maintainer. jackson-core bundles FastDoubleParser (a port of Daniel Lemire's fast_float), a port of jsoniter-scala's number writer, and the xjb algorithm; all independent | JSON in the Java client: the tree model, mapped field by field, with no reflective binding | `clients/java`, its only library | none needed | present; nothing from a prohibited or avoided vendor found in the jars or their notices |
-| JUnit 6 console launcher (one standalone jar) | the JUnit team, independent. The jar bundles JUnit 4.13.2, Hamcrest 1.3, opentest4j, apiguardian, open-test-reporting, and shaded picocli and FastCSV. It also holds two classes JUnit compiles from Kotlin source (`AssertionsKt`, `ArgumentsAccessorKt`) and their `.kotlin_module` files; they refer to Kotlin's standard library, which is not present, and nothing calls them | running the Java client's tests | `clients/java`, tests only (CI) | JUnit's separate jars would still carry `AssertionsKt` (it is in `junit-jupiter-api`); a framework without it, if one is cleared | present (test tooling); open: Kotlin-compiled classes without the Kotlin library |
-| Maven | Apache's; `maven-core` 3.9.12 depends on Google's Guice and Guava (with `failureaccess`), and 4.0.0-rc-7 on Guice (their published POMs) | not used | none | `clients/java/build.py`: the JDK's own `javac`, `java` and JUnit's launcher, with SHA-256-pinned downloads | **not used** |
+| JUnit 6 console launcher (one standalone jar) | the JUnit team, independent. The jar bundles JUnit 4.13.2, Hamcrest 1.3, opentest4j, apiguardian, open-test-reporting, and shaded picocli and FastCSV. It also holds ten classes JUnit compiled from two Kotlin source files, and their `.kotlin_module` files (below) | running the Java client's tests | `clients/java`, tests only (CI); role `test` in `deps.lock`, never packaged with the SDK | JUnit's separate jars would still carry `AssertionsKt` (it is in `junit-jupiter-api`); a framework without it, if one is cleared | present (test tooling); its Kotlin-compiled classes assessed narrowly (below), not approved as Kotlin |
+| Maven | Apache's; `maven-core` 3.9.12 depends on Google's Guice and Guava (with `failureaccess`), and 4.0.0-rc-7 on Guice (their published POMs) | not used | none | the SDK: `clients/java/BuildSdk.java`, the JDK's own `javac`, `jar` and `javadoc`; the tests: `clients/java/build.py` (CI), with JUnit's launcher. Downloads are pinned by SHA-256 | **not used** |
 | Gradle | Gradle Inc.'s; its Kotlin DSL embeds the Kotlin compiler and standard library | not used | none | as for Maven | **not used** |
-| Maven Central (`repo1.maven.org`) and Azul's download servers (`cdn.azul.com`, `api.azul.com`) | Sonatype's and Azul's services, both served through Cloudflare | downloading the pinned jars and JDKs in CI, each checked against `clients/java/deps.lock` before use | CI | none needed | recorded |
+| Maven Central (`repo1.maven.org`) and Azul's download servers (`cdn.azul.com`, `api.azul.com`) | Sonatype's and Azul's services, both served through Cloudflare | downloading the pinned jars and JDKs in CI, each checked against `clients/java/deps.lock` before use; `BuildSdk.java deps` fetches the SDK's three Jackson jars the same way | CI; anyone building the SDK | none needed | recorded |
+| Debian 13 (trixie) slim container image, linux/arm64, pinned by digest | the Debian project's image, published through Docker's official images and pulled from Docker Hub | building the Java SDK and running a consumer of it in a container with no Python, to show neither needs it | `runtime-clients.yml`, job `java-sdk` (CI only) | none needed | recorded (CI only); `java_sdk.rs` checks that it has no Python before use |
+| What the JDK's javadoc writes into the SDK's javadoc jar | the JDK's (OpenJDK's) templates, scripts and stylesheets, and any third-party files it adds with notices under `legal/` | the SDK's API pages | the `-javadoc.jar` | none needed | recorded; `BuildSdk.java` lists each `legal/` notice in its log, and fails if a page or stylesheet would load anything from another host |
+
+### JUnit's Kotlin-compiled classes: a narrow assessment (2026-12-15)
+
+This covers one thing: the classes compiled from Kotlin inside the pinned
+JUnit jar, used to run this project's Java tests. It is **not** an approval
+of Kotlin, its standard library or other Kotlin-compiled code. It is **not**
+an exemption of test tools from this policy. The Kotlin row above stands:
+Kotlin is not added.
+
+- **The jar is kept exactly as published.** It is
+  `junit-platform-console-standalone-6.1.3.jar`, SHA-256
+  `e62b96ac475dbcde8599ea905d088f65d90778f86e259b856a49fa5c4ea256ec`,
+  signed by the JUnit team's key `FF6E2C001948C5F2F38B0CC385911F425EC61B51`.
+  It is not stripped or repackaged.
+- **Where the jar comes from.** Its manifest says:
+  - built by the JUnit Team on 2026-08-07, from revision
+    `f59f60d2cebdf2224235d81f781b1f310cbc8138`;
+  - with `Created-By: 25.0.4 (Eclipse Adoptium 25.0.4+7-LTS)`. That is the
+    JDK the JUnit team built it with. This project does not use it.
+- **What was compiled from Kotlin.** Ten classes, found by their
+  `SourceFile` attribute (`.kt`) and Kotlin's metadata annotation.
+  `build.py` scans the jar for them on every run.
+  - Nine are from `Assertions.kt`: `org.junit.jupiter.api.AssertionsKt` and
+    its eight nested and synthetic classes.
+  - One is from `ArgumentsAccessor.kt`:
+    `org.junit.jupiter.params.aggregator.ArgumentsAccessorKt`.
+  - With them come `META-INF/junit-jupiter-api.kotlin_module` and
+    `META-INF/junit-jupiter-params.shadow.kotlin_module`.
+  - They are JUnit's own helpers for tests written in Kotlin, in JUnit's
+    `junit-jupiter-api` and `junit-jupiter-params` modules (the jar's
+    `META-INF/shadowed-artifacts`). This project's tests are Java and do not
+    call them.
+- **No Kotlin compiler or standard library is downloaded, bundled or
+  required.**
+  - The jar holds no class under `kotlin/`.
+  - `deps.lock` pins nothing of Kotlin's, and neither `build.py` nor
+    `BuildSdk.java` fetches anything else.
+  - Nothing of Kotlin's is on any class path.
+  - The jar's OSGi manifest lists Kotlin's packages as
+    `resolution:=optional`.
+  - JUnit's Java classes that look for Kotlin by name
+    (`KotlinReflectionUtils` and `KotlinFunctionUtils`, and five Java
+    classes that call them) are Java. They find nothing.
+- **Whether they run is checked, every CI run.**
+  - JUnit runs with the JVM's class-loading log
+    (`-Xlog:class+load`), on each JDK.
+  - `java_client.rs` fails the job if any of the ten classes, or any
+    `kotlin.*` or `kotlinx.*` class, was loaded. It also fails if the log
+    shows no JUnit class loading, so an empty log cannot pass.
+  - The logs are kept as the `java-class-loading` artifact.
+- **Nothing prohibited was found imported in the jar.** Its classes are in
+  `junit`, `org.junit`, `org.hamcrest`, `org.apiguardian` and
+  `org.opentest4j`, with picocli (Apache-2.0), FastCSV (MIT) and
+  open-test-reporting shaded under `org.junit`. Its licence files name
+  those works and their authors. No class or notice from a Google,
+  Microsoft or Meta project was found.
+- **A new JUnit version is assessed again** before it replaces this one.
 
 The server runtime's engine is chosen under this policy
 (`docs/runtime/adr/0005-linux-engine-reassessment.md`). No engine is

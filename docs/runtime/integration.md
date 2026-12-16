@@ -11,14 +11,23 @@ Client status:
   integration-tested on macOS against the runtime binary serving the mock
   engine (`tests/swift_client.rs`). iOS execution, a person-facing viewer
   and real-browser behaviour are unverified.
-- **Java** (`clients/java`, a JVM SDK for JDK 17+): implemented, and
+- **Java** (`clients/java`, a Java/JVM SDK for Java 17+): implemented, and
   integration-tested on Linux against the runtime binary serving the mock
-  engine, on Azul Zulu JDK 17 and 21 (`tests/java_client.rs`). It is not an
-  Android, Kotlin Multiplatform or mobile SDK, and has not been built or run
-  for any of them. No viewer yet; real-browser behaviour is unverified.
+  engine, on Azul Zulu JDK 17 and 21 (`tests/java_client.rs`).
+  - Its jars are built with the JDK alone (`BuildSdk.java`).
+  - A separate project uses them against the runtime, in a container with
+    a JDK and no Python (`tests/java_sdk.rs`).
+  - CI keeps the jars as a candidate for review. Nothing is published.
+  - It is not an Android, Kotlin Multiplatform or mobile SDK, and has not
+    been built or run for any of them.
+  - No viewer yet; real-browser behaviour is unverified.
 - **Kotlin**: not used. Its governance (the Kotlin Foundation, of which
   Google is a founding member) is not cleared under the dependency policy,
   so the JVM client is written in Java (decided 2026-12-15).
+
+None of the clients needs Python, a local server or a browser on the client
+device. The browser runtime runs separately, on a server, and clients reach
+it over HTTPS.
 
 This page is the specification the clients implement. It contains no
 unverified client code.
@@ -55,9 +64,17 @@ application:  complete_session / delete_session
    - Retry with the **same key and same body**. You get the stored result,
      and nothing runs twice.
    - `idempotency_key_reused` means the body differs.
+   - `operation_in_progress` means the first is still running: try again
+     later, with the same key.
    - `outcome_unknown` means the runtime restarted mid-operation. Look at
      the page before acting again.
    - The Rust client generates keys for you.
+   - **Cancelling is not undoing.** A client that cancels a call, times out
+     or closes its connection only stops waiting. Nothing tells the runtime
+     to stop, and nothing is reversed. The request may not have arrived,
+     may still be running, or may have finished. Find out by retrying
+     under these rules, or by reading state, never by sending it again with
+     a new key.
 4. **Retry by the error's `retry` field**, never by status code alone:
 
    | `retry` | Meaning |

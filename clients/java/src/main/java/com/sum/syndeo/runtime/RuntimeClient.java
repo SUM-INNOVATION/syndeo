@@ -60,9 +60,10 @@ import tools.jackson.databind.node.ObjectNode;
  * are verified by PKIX and the host name is checked, always. Requests and answers share pooled
  * connections; each event stream has a connection of its own from a separate pool.
  *
- * <p>Calls block until answered. A blocked call is cancelled by interrupting its thread; {@link
- * #callAsync} returns a future whose {@code cancel(true)} abandons the request. Either way the
- * request may already have reached the runtime: see {@link TransportException}.
+ * <p>Calls block until answered. Interrupting a blocked call's thread, or cancelling the future
+ * {@link #callAsync} returns, stops the client waiting and closes the request's connection. It
+ * cancels and undoes nothing on the runtime: the request may never have arrived, may still be
+ * running, or may have finished. See {@link TransportException} for what may be done next.
  *
  * <p>Nothing is retried by this client. A consequential operation ({@link Keyed#REQUIRED}) is sent
  * with a fresh idempotency key unless one is given; to retry it after a {@link

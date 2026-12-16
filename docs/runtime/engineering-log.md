@@ -744,7 +744,10 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
   - the runtime's own deadline answers `timeout` (504, `reconcile`);
   - cancelling a `callAsync` future and interrupting a blocked call both
     close the connection (the relay sees it hang up). The interrupt is
-    kept, and the client works afterwards.
+    kept, and the client works afterwards. (Made precise later the same
+    day: this shows the client stops waiting and hangs up. It does not show
+    that the runtime cancelled or undid anything, and the runtime offers no
+    way to do either.)
 - **Found on the way: a runtime defect.** When a session completed, agent
   and application streams were told `revoked` ("observation is not allowed
   now"), not `ended`. The stream task checked observation before checking
@@ -765,3 +768,84 @@ behaviour. `viewer.md` has the rules and what the tests do and do not show.
     is not distinguishable here, since the test CA is in no system store.
   - **Other gaps:** no viewer like `viewer.rs`; nothing on Android or
     mobile; nothing about a real browser.
+
+## 2026-12-15, later: the Java SDK with Java alone, Java mutants, JUnit's Kotlin classes
+
+What changed, on draft #89. This section was written before the change's
+one CI run; the run's results are in #89's description.
+
+- **Building and using the SDK needs only Java.**
+  - `clients/java/BuildSdk.java` runs with the JDK's source launcher and
+    drives the JDK's own `javac`, `jar` and `javadoc`.
+  - It fetches the SDK's three Jackson jars from Maven Central, checked by
+    SHA-256. It makes the jar, the sources jar and the javadoc jar, with
+    `LICENSE`, `DEPENDENCIES.md` and `SHA256SUMS`.
+  - Entries are added in sorted order and dated from `sdk.properties`
+    (`jar --date`, JDK 19+), so the same source and JDK give the same
+    bytes.
+  - The class jar is checked: it holds only the SDK's package and
+    `META-INF`, and no class that refers to `java.lang.Process`.
+  - The javadoc is checked: it loads nothing from another host.
+  - `deps.lock` now says which jars the SDK needs at run time (role `sdk`:
+    Jackson) and which only the tests use (role `test`: JUnit). JUnit is
+    never packaged.
+  - `build.py` stays as CI's test driver, in Python. Python is not part of
+    building or using the SDK.
+- **A project of its own uses the jars.**
+  - `clients/java-consumer` is compiled with javac against the built jar
+    and Jackson's, and run against the runtime with the mock engine.
+  - It covers: one session for one key sent twice, an agent's typing
+    verified, a PNG frame, completion ending the stream, and deletion.
+  - `tests/java_sdk.rs` runs it on JDK 17 and 21, in Debian's slim
+    container image. The image is pinned by digest, and the test first
+    checks it has no Python.
+  - CI builds the SDK in the same image, twice, and requires the two to be
+    byte for byte the same.
+  - The jars are uploaded as the `java-sdk-candidate` artifact for review.
+    Nothing is published, tagged or released.
+- **Test sources:** now compiled with `-Werror` too. No lint group was
+  disabled; the existing tests had no warnings.
+- **Live tests are required by name.** `java_client.rs` lists the 14. It
+  fails if `LiveTest.java` declares a different set, or if any of them did
+  not pass. Before this, a test that lost its `@Test` stopped being counted.
+- **JUnit's Kotlin-compiled classes** (`dependency-policy.md`, "a narrow
+  assessment"). The jar is kept as published.
+  - Its ten Kotlin-compiled classes come from `Assertions.kt` and
+    `ArgumentsAccessor.kt`. There is no Kotlin library in the jar, the lock
+    or any class path.
+  - CI now logs class loading. It fails if any of the ten classes, or any
+    `kotlin.*` class, loads.
+- **Java mutants** (`ci/runtime/java-mutants.py`), on JDK 21 in CI. Nine
+  mutants, each run in its own copy of `clients/java` with its own build
+  outputs, after an unchanged baseline must pass:
+
+  | Mutant | What it breaks | Must be caught by |
+  |---|---|---|
+  | `chain-unverified` | any certificate chain accepted | `otherAuthoritiesAreRefused`: the runtime answers (`ApiException`, the test's unused token refused) where the handshake must fail |
+  | `hostname-unchecked` | chain checked, host name not | `theHostNameIsChecked`: the runtime answers (`ApiException`) where the handshake must fail |
+  | `fresh-key-after-loss` | a lost answer reports a new key | `aLostAnswerIsRetriedWithTheSameKey`: a second session |
+  | `stale-epoch-refreshed` | typing sent at the session's current epoch | `takeoverFencesTheAgent`: `not_controller` where `stale_epoch` is due |
+  | `revocation-unreported` | `revoked` read as an unknown event | `privateModeWithholdsThePage`: no revocation seen |
+  | `completion-reported-revoked` | `ended` read as revoked | `completingEndsTheStreams`: no end seen |
+  | `live-test-disabled` | a live test `@Disabled` (JUnit exits 0) | the harness: tests skipped |
+  | `live-test-unannotated` | a live test loses `@Test` | the harness: not the required tests |
+  | `live-suite-not-selected` | `build.py` leaves LiveTest out | the harness: the required tests did not pass |
+
+  A mutant counts only if it compiled, ended within 15 minutes, and failed
+  at its own assertion. A compile error, a hang, a pass, or a failure in
+  another way is reported as not caught. Afterwards the source must be
+  byte for byte as it was, and git's status unchanged.
+- **Cancellation, stated precisely** (`clients/java/README.md`,
+  `integration.md` rule 3). Cancelling or timing out stops the client from
+  waiting and closes its connection. It does not cancel or undo the
+  operation on the runtime. The README says what each `ifNoAnswer()`
+  allows next.
+- **Not done:**
+  - **No local run.** There is no JDK on this Mac, and none was
+    installed. Every Java result comes from CI.
+  - **Nothing published.** The jars are a CI artifact, not a release or a
+    Maven Central upload. A POM, a group id and signing are undecided.
+  - **The SDK's license** is the repository's `LICENSE` (MIT). Its
+    declaration (`MIT OR Apache-2.0` in `Cargo.toml`) is the open question
+    in `licensing.md`.
+  - Nothing here involves a real browser.
