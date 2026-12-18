@@ -1697,9 +1697,9 @@ dependencies = [
 
 [[package]]
 name = "cookie"
-version = "0.18.2"
+version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
 dependencies = [
  "time",
  "version_check",
@@ -8947,7 +8947,7 @@ dependencies = [
  "accesskit",
  "arboard",
  "bitflags 2.13.1",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "dpi",
  "env_logger",
@@ -9313,7 +9313,7 @@ dependencies = [
  "accesskit",
  "bitflags 2.13.1",
  "content-security-policy",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "euclid",
  "http 1.5.0",
@@ -9445,7 +9445,7 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a81ba4486d404ac386e8b57eef9285dbf7cf37927587001c99ebbdc56274a616"
 dependencies = [
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "headers",
  "http 1.5.0",
  "hyper",
@@ -9788,7 +9788,7 @@ dependencies = [
  "bytes",
  "chrono",
  "content-security-policy",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "data-url",
  "fst",
@@ -9855,7 +9855,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c94d0595c3031774e44beeb1dc95211316434fb98e42c47d84c409e1b0be6f0"
 dependencies = [
  "content-security-policy",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "data-url",
  "headers",
@@ -10041,7 +10041,7 @@ dependencies = [
  "chardetng",
  "chrono",
  "content-security-policy",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "crypto-bigint",
  "cshake",
@@ -14022,7 +14022,7 @@ checksum = "a819957a01b3119af85e638a38d242af76dbc87d130dca67bfd0441072e21ff0"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
- "cookie 0.18.2",
+ "cookie 0.18.4",
  "crossbeam-channel",
  "dirs",
  "dom_query",
